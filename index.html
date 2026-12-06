@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>V8 Sound</title>
+<style>
+  :root { --bg:#0b0d10; --panel:#14181d; --line:#252b33; --text:#e8ecf1; --dim:#8b95a1; --accent:#ff5a1f; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; user-select:none; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--text);
+    font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  #app { max-width:900px; margin:0 auto; padding:16px; display:grid; gap:14px; }
+  h1 { margin:0; font-size:18px; letter-spacing:.12em; text-transform:uppercase; color:var(--dim); font-weight:600; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:16px; padding:16px; }
+  #gaugeWrap { position:relative; }
+  canvas { width:100%; height:auto; display:block; }
+  #readout { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; pointer-events:none; padding-top:30px; }
+  #speed { font-size:64px; font-weight:700; font-variant-numeric:tabular-nums; line-height:1; }
+  #unit { color:var(--dim); font-size:14px; margin-top:4px; }
+  #gear { margin-top:10px; font-size:28px; font-weight:700; color:var(--accent); }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+  button { font:inherit; color:var(--text); background:#1c222a; border:1px solid var(--line); border-radius:12px;
+    padding:14px 18px; font-size:17px; font-weight:600; min-height:54px; cursor:pointer; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; flex:1; }
+  button.on { outline:2px solid var(--accent); }
+  button.pedal { flex:1; min-height:84px; font-size:20px; touch-action:none; }
+  button:active { filter:brightness(1.25); }
+  label { color:var(--dim); font-size:14px; min-width:70px; }
+  input[type=range] { flex:1; min-width:140px; height:36px; accent-color:var(--accent); }
+  #bar { height:10px; background:#0d1013; border-radius:6px; overflow:hidden; border:1px solid var(--line); flex:1; }
+  #barFill { height:100%; width:0%; background:var(--accent); transition:width .05s linear; }
+  #status { color:var(--dim); font-size:13px; line-height:1.4; }
+  .warn { color:#d9b36a; font-size:13px; line-height:1.4; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<div id="app">
+  <h1>V8 Sound</h1>
+
+  <div class="panel" id="gaugeWrap">
+    <canvas id="gauge" width="800" height="440"></canvas>
+    <div id="readout">
+      <div id="speed">0</div>
+      <div id="unit">km/h &middot; <span id="rpmText">800</span> rpm</div>
+      <div id="gear">N</div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="row" style="margin-bottom:12px">
+      <button id="startBtn" class="primary">Start engine</button>
+      <button id="modeGps" class="on">GPS</button>
+      <button id="modeDemo">Demo</button>
+      <button id="unitBtn">mph</button>
+    </div>
+    <div class="row" style="margin-bottom:12px">
+      <label for="vol">Volume</label>
+      <input id="vol" type="range" min="0" max="100" value="45">
+    </div>
+    <div class="row">
+      <label>Throttle</label><div id="bar"><div id="barFill"></div></div>
+    </div>
+  </div>
+
+  <div class="panel" id="demoPanel" hidden>
+    <div class="row" style="margin-bottom:10px">
+      <button id="parkBtn" class="on">Park (rev in place)</button>
+    </div>
+    <div class="row">
+      <button id="brakeBtn" class="pedal">Brake</button>
+      <button id="gasBtn" class="pedal">Gas (hold)</button>
+    </div>
+  </div>
+
+  <div class="panel" id="gpsPanel">
+    <div class="row" style="margin-bottom:10px">
+      <button id="revBtn" class="pedal" style="min-height:64px">Rev (hold, when stopped)</button>
+    </div>
+    <div id="status">Tap Start. The browser will ask for location access, used only to read your speed on-device.</div>
+  </div>
+
+  <div class="warn">Set this up while parked. Keep the volume low enough that you can still hear sirens and horns. Do not interact with the screen while driving.</div>
+</div>
+
+<script>
+"use strict";
+(() => {
+  // ---------- Config ----------
+  const IDLE = 800, REDLINE = 6500, LIMITER = 6450;
+  // km/h at redline for gears 1..6 (index 0 unused)
+  const GEAR_TOP = [0, 60, 100, 140, 185, 230, 280];
+  const CYL_FIRINGS_PER_REV = 4; // 8-cyl four-stroke
+  const MS_TO_KMH = 3.6;
+
+  const $ = id => document.getElementById(id);
+
+  // ---------- State ----------
+  const S = {
+    started: false,
+    mode: "gps",            // "gps" | "demo"
+    useMph: false,
+    speed: 0,               // km/h (smoothed, used for sound)
+    throttle: 0,            // 0..1 smoothed
+    throttleRaw: 0,
+    rpm: IDLE,
+    gear: 1,
+    lastShift: 0,
+    shiftCut: 0,            // seconds of remaining throttle cut after a shift
+    // GPS
+    gps: { v: 0, t: 0, a: 0, lastLat: null, lastLon: null, lastT: 0, ok: false, fixes: 0 },
+    // manual inputs
+    revHeld: false, gasHeld: false, brakeHeld: false, park: true,
+    demoSpeed: 0,
+    prevThrottle: 0,
+  };
+
+  // ---------- Audio ----------
+  let ctx = null, A = null;
+
+  function makeNoiseBuffer(c, seconds) {
+    const len = Math.floor(c.sampleRate * seconds);
+    const buf = c.createBuffer(1, len, c.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    return buf;
+  }
+
+  function shaperCurve(k) {
+    const n = 2048, c = new Float32Array(n);
+    for (let i = 0; i < n; i++) { const x = (i / (n - 1)) * 2 - 1; c[i] = Math.tanh(k * x); }
+    return c;
+  }
+
+  function buildAudio() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) throw new Error("Web Audio is not supported in this browser.");
+    ctx = new AC({ latencyHint: "interactive" });
+
+    const master = ctx.createGain();
+    master.gain.value = 0.45;
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -14; comp.ratio.value = 6; comp.attack.value = 0.005; comp.release.value = 0.15;
+    master.connect(comp); comp.connect(ctx.destination);
+
+    // Tonal bank: firing-order harmonics
+    const o1 = ctx.createOscillator(); o1.type = "sawtooth";
+    const o2 = ctx.createOscillator(); o2.type = "square";     // half-order lope
+    const o3 = ctx.createOscillator(); o3.type = "sawtooth";   // 2nd harmonic
+    const g1 = ctx.createGain(); g1.gain.value = 0.55;
+    const g2 = ctx.createGain(); g2.gain.value = 0.30;
+    const g3 = ctx.createGain(); g3.gain.value = 0.22;
+    o1.connect(g1); o2.connect(g2); o3.connect(g3);
+
+    const mix = ctx.createGain();
+    g1.connect(mix); g2.connect(mix); g3.connect(mix);
+
+    const shaper = ctx.createWaveShaper();
+    shaper.curve = shaperCurve(3.2); shaper.oversample = "2x";
+
+    const lp = ctx.createBiquadFilter();
+    lp.type = "lowpass"; lp.frequency.value = 600; lp.Q.value = 1.4;
+
+    // Lope (uneven firing burble): gain modulated at half firing frequency
+    const lope = ctx.createGain(); lope.gain.value = 0.8;
+    const lfo = ctx.createOscillator(); lfo.type = "sine";
+    const lfoDepth = ctx.createGain(); lfoDepth.gain.value = 0.3;
+    lfo.connect(lfoDepth); lfoDepth.connect(lope.gain);
+
+    const level = ctx.createGain(); level.gain.value = 0.0;
+
+    mix.connect(shaper); shaper.connect(lp); lp.connect(lope); lope.connect(level);
+
+    // Intake / exhaust roar
+    const nbuf = makeNoiseBuffer(ctx, 2);
+    const n1 = ctx.createBufferSource(); n1.buffer = nbuf; n1.loop = true;
+    const nbp = ctx.createBiquadFilter(); nbp.type = "bandpass"; nbp.frequency.value = 500; nbp.Q.value = 0.8;
+    const ng = ctx.createGain(); ng.gain.value = 0;
+    n1.connect(nbp); nbp.connect(ng); ng.connect(level);
+
+    // Crackle on lift-off
+    const n2 = ctx.createBufferSource(); n2.buffer = nbuf; n2.loop = true;
+    const chp = ctx.createBiquadFilter(); chp.type = "bandpass"; chp.frequency.value = 1400; chp.Q.value = 0.7;
+    const cg = ctx.createGain(); cg.gain.value = 0;
+    n2.connect(chp); chp.connect(cg); cg.connect(level);
+
+    level.connect(master);
+
+    const t0 = ctx.currentTime;
+    o1.start(t0); o2.start(t0); o3.start(t0); lfo.start(t0); n1.start(t0); n2.start(t0);
+
+    A = { master, o1, o2, o3, lfo, lfoDepth, lp, level, nbp, ng, cg };
+  }
+
+  function crackle() {
+    if (!A) return;
+    const t = ctx.currentTime, n = 3 + Math.floor(Math.random() * 4);
+    let at = t;
+    for (let i = 0; i < n; i++) {
+      at += 0.04 + Math.random() * 0.09;
+      A.cg.gain.setValueAtTime(0, at);
+      A.cg.gain.linearRampToValueAtTime(0.5 + Math.random() * 0.5, at + 0.004);
+      A.cg.gain.exponentialRampToValueAtTime(0.001, at + 0.04);
+    }
+  }
+
+  function updateAudio(now) {
+    if (!A) return;
+    const t = ctx.currentTime, tc = 0.03;
+    const rpm = S.rpm;
+    let thr = S.shiftCut > 0 ? 0 : S.throttle;
+    const f = (rpm / 60) * CYL_FIRINGS_PER_REV;
+
+    A.o1.frequency.setTargetAtTime(f, t, tc);
+    A.o2.frequency.setTargetAtTime(f / 2, t, tc);
+    A.o3.frequency.setTargetAtTime(f * 2, t, tc);
+    A.lfo.frequency.setTargetAtTime(f / 2, t, tc);
+
+    const rpmN = Math.min(1, rpm / REDLINE);
+    // lope is strongest near idle, fades as revs rise
+    A.lfoDepth.gain.setTargetAtTime(0.38 * (1 - rpmN) * (1 - 0.5 * thr), t, tc);
+
+    const cutoff = 260 + rpm * 0.38 + thr * thr * 3600;
+    A.lp.frequency.setTargetAtTime(cutoff, t, tc);
+
+    let lvl = 0.16 + 0.42 * thr + 0.12 * rpmN;
+    // rev limiter flutter (only when revving in place)
+    if (rpm > LIMITER && (S.revHeld || (S.mode === "demo" && S.park && S.gasHeld))) {
+      lvl *= (Math.sin(now * 0.001 * 2 * Math.PI * 14) > 0 ? 1 : 0.25);
+    }
+    A.level.gain.setTargetAtTime(lvl, t, 0.02);
+
+    A.nbp.frequency.setTargetAtTime(280 + rpm * 0.45, t, tc);
+    A.ng.gain.setTargetAtTime(0.03 + 0.55 * thr * rpmN, t, tc);
+  }
+
+  // ---------- GPS ----------
+  function haversine(lat1, lon1, lat2, lon2) {
+    const R = 6371000, r = Math.PI / 180;
+    const dLat = (lat2 - lat1) * r, dLon = (lon2 - lon1) * r;
+    const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * r) * Math.cos(lat2 * r) * Math.sin(dLon / 2) ** 2;
+    return 2 * R * Math.asin(Math.min(1, Math.sqrt(a)));
+  }
+
+  function onGps(pos) {
+    const g = S.gps, c = pos.coords, tNow = pos.timestamp / 1000;
+    let v = (typeof c.speed === "number" && isFinite(c.speed)) ? c.speed : null;
+    if (v === null && g.lastLat !== null) {
+      const dt = tNow - g.lastT;
+      if (dt > 0.2) v = haversine(g.lastLat, g.lastLon, c.latitude, c.longitude) / dt;
+    }
+    g.lastLat = c.latitude; g.lastLon = c.longitude;
+    if (v === null) { g.lastT = tNow; return; }
+    v = Math.max(0, v);
+    if (g.t > 0) {
+      const dt = tNow - g.t;
+      if (dt > 0.2 && dt < 5) {
+        const a = (v - g.v) / dt;
+        g.a = 0.5 * g.a + 0.5 * Math.max(-12, Math.min(12, a));
+      }
+    }
+    g.v = v; g.t = tNow; g.lastT = tNow; g.ok = true; g.fixes++;
+    const acc = isFinite(c.accuracy) ? Math.round(c.accuracy) : "?";
+    $("status").textContent = "GPS locked (±" + acc + " m). Fixes: " + g.fixes + ". Speed is read on-device only.";
+  }
+
+  function onGpsErr(e) {
+    const msg = e.code === 1 ? "Location permission denied. Allow it in the browser to use GPS mode, or use Demo."
+      : e.code === 2 ? "Location unavailable. Check GPS signal."
+      : "Location timed out, retrying.";
+    $("status").textContent = msg;
+  }
+
+  let watchId = null;
+  function startGps() {
+    if (!("geolocation" in navigator)) { $("status").textContent = "Geolocation not supported. Use Demo mode."; return; }
+    if (watchId !== null) return;
+    watchId = navigator.geolocation.watchPosition(onGps, onGpsErr,
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 });
+  }
+  function stopGps() {
+    if (watchId !== null) { navigator.geolocation.clearWatch(watchId); watchId = null; }
+  }
+
+  // ---------- Wake lock ----------
+  let wake = null;
+  async function keepAwake() {
+    try { if ("wakeLock" in navigator) wake = await navigator.wakeLock.request("screen"); } catch (_) {}
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      if (S.started) keepAwake();
+      if (ctx && ctx.state === "suspended") ctx.resume();
+    }
+  });
+
+  // ---------- Simulation ----------
+  function pickGear(speedKmh, thr) {
+    const shiftRpm = 2200 + thr * 3800;
+    for (let g = 1; g <= 6; g++) {
+      if (speedKmh / GEAR_TOP[g] * REDLINE <= shiftRpm) return g;
+    }
+    return 6;
+  }
+
+  function step(dt, now) {
+    const nowS = now / 1000;
+    let targetSpeed = S.speed;       // km/h
+    let thrRaw = 0;
+    let freeRev = false;             // revving in neutral/park
+
+    if (S.mode === "gps") {
+      const g = S.gps;
+      if (g.ok) {
+        const age = Math.min(2, Math.max(0, performance.timeOrigin / 1000 + now / 1000 - g.t));
+        // Extrapolate between 1 Hz fixes using estimated acceleration (hides GPS lag)
+        const vPred = Math.max(0, g.v + g.a * Math.min(age, 1.2));
+        targetSpeed = vPred * MS_TO_KMH;
+        // GPS goes stale: bleed to zero
+        if (age >= 2) targetSpeed = 0;
+        const a = g.a;
+        if (targetSpeed > 3) {
+          thrRaw = 0.10 + Math.min(0.12, targetSpeed / 1500);
+          if (a > 0) thrRaw += Math.min(0.9, a / 3.2);
+          if (a < -0.6) thrRaw = 0;
+        }
+      }
+      if (S.revHeld && targetSpeed < 4) { freeRev = true; thrRaw = 1; }
+    } else {
+      // Demo physics
+      if (S.park) {
+        if (S.gasHeld) { freeRev = true; thrRaw = 1; }
+        S.demoSpeed = Math.max(0, S.demoSpeed - 30 * dt);
+      } else {
+        let a = -1.2 - S.demoSpeed * 0.004;            // coast drag (km/h per s)
+        if (S.gasHeld) { thrRaw = 1; a += Math.max(2, 28 - S.demoSpeed * 0.1); }
+        if (S.brakeHeld) a -= 45;
+        S.demoSpeed = Math.max(0, Math.min(260, S.demoSpeed + a * dt));
+        if (!S.gasHeld && S.demoSpeed > 3) thrRaw = 0.1;
+        if (S.brakeHeld) thrRaw = 0;
+      }
+      targetSpeed = S.demoSpeed;
+    }
+
+    // Smooth speed for display/gearing (fast, keeps it responsive)
+    const k = 1 - Math.exp(-dt * 10);
+    S.speed += (targetSpeed - S.speed) * k;
+    if (S.speed < 0.3 && targetSpeed === 0) S.speed = 0;
+
+    // Throttle smoothing: quick attack, slower release
+    S.throttleRaw = thrRaw;
+    const tk = 1 - Math.exp(-dt * (thrRaw > S.throttle ? 12 : 5));
+    S.throttle += (thrRaw - S.throttle) * tk;
+
+    // Lift-off crackle
+    if (S.prevThrottle - S.throttle > 0.02 && S.prevThrottle > 0.6 && S.rpm > 3000 && S.throttle < 0.5) crackle();
+    S.prevThrottle = S.throttle;
+
+    // Gearbox
+    if (S.shiftCut > 0) S.shiftCut = Math.max(0, S.shiftCut - dt);
+    if (freeRev || S.speed < 2) {
+      S.gear = 1;
+    } else if (nowS - S.lastShift > 0.7) {
+      const ng = pickGear(S.speed, S.throttle);
+      if (ng !== S.gear) {
+        const up = ng > S.gear;
+        S.gear = ng; S.lastShift = nowS;
+        if (up && S.throttle > 0.5) { S.shiftCut = 0.18; if (Math.random() < 0.6) setTimeout(crackle, 60); }
+        if (!up && S.throttle > 0.3) crackle();
+      }
+    }
+
+    // RPM
+    let target;
+    if (freeRev) {
+      target = IDLE + S.throttle * (REDLINE - IDLE);
+    } else {
+      const wheelRpm = S.speed / GEAR_TOP[S.gear] * REDLINE;
+      // clutch slip pulls revs up a bit from a standstill under power
+      target = Math.max(IDLE, wheelRpm) + (S.speed < 20 ? S.throttle * 900 * (1 - S.speed / 20) : 0);
+    }
+    target = Math.min(REDLINE, target);
+    const rk = 1 - Math.exp(-dt * (target > S.rpm ? 9 : 4.5));
+    S.rpm += (target - S.rpm) * rk;
+    if (S.shiftCut > 0) S.rpm -= 1800 * dt;       // rev drop during shift
+    S.rpm = Math.max(IDLE, Math.min(REDLINE, S.rpm));
+  }
+
+  // ---------- UI ----------
+  const cv = $("gauge"), g2 = cv.getContext("2d");
+  function drawGauge() {
+    const w = cv.width, h = cv.height, cx = w / 2, cy = h * 0.92, r = Math.min(w * 0.46, h * 0.86);
+    g2.clearRect(0, 0, w, h);
+    const a0 = Math.PI * 1.0, a1 = Math.PI * 2.0, maxR = 8000;
+    g2.lineWidth = 26; g2.lineCap = "butt";
+    g2.strokeStyle = "#1c222a"; g2.beginPath(); g2.arc(cx, cy, r, a0, a1); g2.stroke();
+    // redline zone
+    g2.strokeStyle = "#5a1d12"; g2.beginPath(); g2.arc(cx, cy, r, a0 + (6500 / maxR) * Math.PI, a1); g2.stroke();
+    // active arc
+    const frac = Math.min(1, S.rpm / maxR);
+    g2.strokeStyle = S.rpm > 6000 ? "#ff2d2d" : "#ff5a1f";
+    g2.beginPath(); g2.arc(cx, cy, r, a0, a0 + frac * Math.PI); g2.stroke();
+    // ticks
+    g2.fillStyle = "#8b95a1"; g2.font = "22px system-ui"; g2.textAlign = "center"; g2.textBaseline = "middle";
+    for (let i = 0; i <= 8; i++) {
+      const a = a0 + (i / 8) * Math.PI;
+      g2.fillText(String(i), cx + Math.cos(a) * (r - 40), cy + Math.sin(a) * (r - 40));
+    }
+  }
+
+  function render() {
+    const sp = S.useMph ? S.speed / 1.609344 : S.speed;
+    $("speed").textContent = String(Math.round(sp));
+    $("unit").firstChild.textContent = (S.useMph ? "mph" : "km/h") + " · ";
+    $("rpmText").textContent = String(Math.round(S.rpm / 10) * 10);
+    $("gear").textContent = (S.speed < 2 || S.gear === 0) ? "N" : String(S.gear);
+    $("barFill").style.width = Math.round(S.throttle * 100) + "%";
+    drawGauge();
+  }
+
+  // ---------- Main loop ----------
+  let last = 0;
+  function frame(now) {
+    const dt = Math.min(0.1, Math.max(0.001, (now - (last || now)) / 1000));
+    last = now;
+    step(dt, now);
+    updateAudio(now);
+    render();
+    requestAnimationFrame(frame);
+  }
+
+  // ---------- Controls ----------
+  function hold(el, on, off) {
+    const down = e => { e.preventDefault(); el.classList.add("on"); on(); };
+    const up = e => { e.preventDefault(); el.classList.remove("on"); off(); };
+    el.addEventListener("pointerdown", down);
+    ["pointerup", "pointercancel", "pointerleave"].forEach(ev => el.addEventListener(ev, up));
+    el.addEventListener("contextmenu", e => e.preventDefault());
+  }
+
+  function setMode(m) {
+    S.mode = m;
+    $("modeGps").classList.toggle("on", m === "gps");
+    $("modeDemo").classList.toggle("on", m === "demo");
+    $("demoPanel").hidden = m !== "demo";
+    $("gpsPanel").hidden = m !== "gps";
+    S.demoSpeed = 0; S.speed = 0; S.revHeld = false; S.gasHeld = false; S.brakeHeld = false;
+    if (S.started) { if (m === "gps") startGps(); else stopGps(); }
+  }
+
+  $("startBtn").addEventListener("click", async () => {
+    try {
+      if (!ctx) buildAudio();
+      if (ctx.state === "suspended") await ctx.resume();
+      S.started = true;
+      $("startBtn").textContent = "Engine running";
+      keepAwake();
+      if (S.mode === "gps") startGps();
+      $("vol").dispatchEvent(new Event("input"));
+    } catch (e) {
+      $("status").textContent = "Audio error: " + e.message;
+    }
+  });
+
+  $("modeGps").addEventListener("click", () => setMode("gps"));
+  $("modeDemo").addEventListener("click", () => setMode("demo"));
+  $("unitBtn").addEventListener("click", () => {
+    S.useMph = !S.useMph; $("unitBtn").textContent = S.useMph ? "km/h" : "mph";
+  });
+  $("parkBtn").addEventListener("click", () => {
+    S.park = !S.park;
+    $("parkBtn").classList.toggle("on", S.park);
+    $("parkBtn").textContent = S.park ? "Park (rev in place)" : "Drive";
+  });
+  $("vol").addEventListener("input", e => {
+    if (!A) return;
+    const v = Number(e.target.value) / 100;
+    A.master.gain.setTargetAtTime(v * v, ctx.currentTime, 0.02); // perceptual curve
+  });
+  hold($("gasBtn"), () => { S.gasHeld = true; }, () => { S.gasHeld = false; });
+  hold($("brakeBtn"), () => { S.brakeHeld = true; }, () => { S.brakeHeld = false; });
+  hold($("revBtn"), () => { S.revHeld = true; }, () => { S.revHeld = false; });
+
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
