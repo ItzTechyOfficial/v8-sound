@@ -3,21 +3,23 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
-<title>V8 Sound</title>
+<title>Engine Sound</title>
 <style>
   :root { --bg:#0b0d10; --panel:#14181d; --line:#252b33; --text:#e8ecf1; --dim:#8b95a1; --accent:#ff5a1f; }
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; user-select:none; }
-  html,body { margin:0; height:100%; background:var(--bg); color:var(--text);
+  html,body { margin:0; background:var(--bg); color:var(--text);
     font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
-  #app { max-width:900px; margin:0 auto; padding:16px; display:grid; gap:14px; }
+  #app { max-width:980px; margin:0 auto; padding:16px; display:grid; gap:14px; }
   h1 { margin:0; font-size:18px; letter-spacing:.12em; text-transform:uppercase; color:var(--dim); font-weight:600; }
+  h2 { margin:0 0 8px; font-size:13px; letter-spacing:.1em; text-transform:uppercase; color:var(--dim); font-weight:600; }
   .panel { background:var(--panel); border:1px solid var(--line); border-radius:16px; padding:16px; }
   #gaugeWrap { position:relative; }
   canvas { width:100%; height:auto; display:block; }
   #readout { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; pointer-events:none; padding-top:30px; }
   #speed { font-size:64px; font-weight:700; font-variant-numeric:tabular-nums; line-height:1; }
   #unit { color:var(--dim); font-size:14px; margin-top:4px; }
-  #gear { margin-top:10px; font-size:28px; font-weight:700; color:var(--accent); }
+  #gear { margin-top:8px; font-size:26px; font-weight:700; color:var(--accent); }
+  #engName { margin-top:6px; font-size:14px; color:var(--dim); }
   .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
   button { font:inherit; color:var(--text); background:#1c222a; border:1px solid var(--line); border-radius:12px;
     padding:14px 18px; font-size:17px; font-weight:600; min-height:54px; cursor:pointer; }
@@ -31,12 +33,17 @@
   #barFill { height:100%; width:0%; background:var(--accent); transition:width .05s linear; }
   #status { color:var(--dim); font-size:13px; line-height:1.4; }
   .warn { color:#d9b36a; font-size:13px; line-height:1.4; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:10px; margin-bottom:14px; }
+  .grid:last-child { margin-bottom:0; }
+  .eng { text-align:left; padding:12px 14px; min-height:62px; display:flex; flex-direction:column; gap:2px; }
+  .eng small { color:var(--dim); font-weight:500; font-size:13px; }
+  .ver { color:var(--dim); font-size:12px; text-align:center; }
   [hidden] { display:none !important; }
 </style>
 </head>
 <body>
 <div id="app">
-  <h1>V8 Sound</h1>
+  <h1>Engine Sound</h1>
 
   <div class="panel" id="gaugeWrap">
     <canvas id="gauge" width="800" height="440"></canvas>
@@ -44,6 +51,7 @@
       <div id="speed">0</div>
       <div id="unit">km/h &middot; <span id="rpmText">800</span> rpm</div>
       <div id="gear">N</div>
+      <div id="engName"></div>
     </div>
   </div>
 
@@ -63,6 +71,8 @@
     </div>
   </div>
 
+  <div class="panel" id="enginesPanel"></div>
+
   <div class="panel" id="demoPanel" hidden>
     <div class="row" style="margin-bottom:10px">
       <button id="parkBtn" class="on">Park (rev in place)</button>
@@ -81,42 +91,118 @@
   </div>
 
   <div class="warn">Set this up while parked. Keep the volume low enough that you can still hear sirens and horns. Do not interact with the screen while driving.</div>
+  <div class="ver">Engine Sound v2 &middot; 19 synthesized engines</div>
 </div>
 
 <script>
 "use strict";
 (() => {
-  // ---------- Config ----------
-  const IDLE = 800, REDLINE = 6500, LIMITER = 6450;
-  // km/h at redline for gears 1..6 (index 0 unused)
-  const GEAR_TOP = [0, 60, 100, 140, 185, 230, 280];
-  const CYL_FIRINGS_PER_REV = 4; // 8-cyl four-stroke
   const MS_TO_KMH = 3.6;
-
   const $ = id => document.getElementById(id);
 
+  // ---------- Gearboxes: km/h at redline for each gear (index 0 unused) ----------
+  const GEARS = {
+    sport:  [0, 60, 100, 140, 185, 230, 280],
+    sedan:  [0, 45, 80, 120, 165, 210, 260],
+    eco:    [0, 40, 70, 105, 145, 185],
+    truck:  [0, 50, 85, 120, 165, 215, 270],
+    muscle: [0, 75, 120, 170, 230],
+    diesel: [0, 45, 75, 105, 140, 180, 225],
+    rig:    [0, 14, 24, 36, 50, 66, 82, 100, 120],
+    bike:   [0, 60, 95, 130, 165, 200, 240],
+    ev:     [0, 230]
+  };
+
+  // ---------- Engine presets ----------
+  // fpr: firings per crank rev. osc: [waveform, multiple of firing freq, gain] (max 4)
+  // lvl: [base, per-throttle, per-rpm]. noise: [base, per-throttle]. nf: noise band [Hz, Hz per rpm]
+  // cut: [base Hz, Hz per rpm, Hz per throttle^2]. turbo: [gain, base Hz, Hz per rpm]
+  const D = { idle:800, shiftLo:.34, shiftHi:.88, lope:0, lopeMult:.5, Q:1.2, nf:[280,.45],
+              noise:[.03,.4], turbo:null, clatter:0, crackle:0, kick:null, tick:1000, gear:"sedan" };
+  const mk = o => Object.assign({}, D, o);
+
+  const ENGINES = [
+    // ---- Racing ----
+    mk({id:"flatv8", group:"Racing", name:"Flat-plane V8", sub:"Supercar scream", fpr:4, idle:900, red:8200, gear:"sport",
+      osc:[["sawtooth",1,.5],["sawtooth",2,.34],["square",3,.12],["sine",.5,.15]], lope:.04, shaper:1.8,
+      cut:[500,.7,5200], Q:1.2, lvl:[.2,.58,.26], noise:[.03,.45], shiftLo:.45, shiftHi:.93, crackle:1}),
+    mk({id:"v10", group:"Racing", name:"V10", sub:"High-strung screamer", fpr:5, idle:1000, red:9000, gear:"sport",
+      osc:[["sawtooth",1,.5],["sawtooth",2,.35],["sawtooth",3,.2],["square",.5,.08]], lope:.03, shaper:2.0,
+      cut:[700,.8,6000], Q:1.3, lvl:[.2,.56,.28], noise:[.03,.5], shiftLo:.5, shiftHi:.95, crackle:1}),
+    mk({id:"v12", group:"Racing", name:"V12", sub:"Smooth exotic howl", fpr:6, idle:900, red:8500, gear:"sport",
+      osc:[["sawtooth",1,.4],["sawtooth",2,.35],["sawtooth",4,.15],["sine",.5,.1]], lope:.02, shaper:1.6,
+      cut:[600,.6,4500], Q:1.0, lvl:[.2,.57,.27], noise:[.025,.4], shiftLo:.45, shiftHi:.93, crackle:1}),
+    mk({id:"flat6", group:"Racing", name:"Flat-six", sub:"Rear-engine sports car", fpr:3, idle:900, red:7600, gear:"sport",
+      osc:[["sawtooth",1,.5],["square",1,.2],["sawtooth",2,.3],["sawtooth",3,.12]], lope:.08, shaper:2.2,
+      cut:[450,.55,4200], Q:1.6, lvl:[.15,.42,.15], noise:[.04,.5], shiftLo:.42, shiftHi:.92, crackle:1}),
+    mk({id:"rotary", group:"Racing", name:"Rotary", sub:"Buzzy 9,000 rpm brap", fpr:2, idle:1000, red:9000, gear:"sport",
+      osc:[["square",1,.35],["sawtooth",2,.4],["sawtooth",3,.3],["square",4,.15]], shaper:3.2,
+      cut:[900,.9,7000], Q:2.2, lvl:[.12,.38,.2], noise:[.05,.6], nf:[600,.5], shiftLo:.5, shiftHi:.95, crackle:1}),
+    mk({id:"vtec", group:"Racing", name:"VTEC four", sub:"Kicks in at 5,600", fpr:2, idle:900, red:8800, gear:"sport",
+      osc:[["sawtooth",1,.5],["sawtooth",2,.35],["square",3,.15]], lope:.02, shaper:2.4,
+      cut:[600,.9,6500], Q:1.8, lvl:[.12,.4,.18], noise:[.04,.55], kick:[5600,1.4], shiftLo:.5, shiftHi:.95, crackle:1}),
+    mk({id:"jdm6", group:"Racing", name:"Turbo inline-6", sub:"JDM, whistle and blow-off", fpr:3, idle:850, red:7200, gear:"sport",
+      osc:[["sawtooth",1,.5],["sawtooth",2,.3],["square",.5,.1],["sawtooth",3,.1]], lope:.05, shaper:2.5,
+      cut:[500,.5,4000], Q:1.4, lvl:[.15,.4,.15], noise:[.04,.5], turbo:[.05,1800,.7], shiftLo:.42, shiftHi:.92, crackle:1}),
+
+    // ---- Muscle & Trucks ----
+    mk({id:"muscle", group:"Muscle & Trucks", name:"Big-block muscle V8", sub:"Lumpy cam, deep rumble", fpr:4, idle:700, red:6200, gear:"muscle",
+      osc:[["sawtooth",1,.55],["square",.5,.42],["sawtooth",2,.2]], lope:.55, shaper:3.4,
+      cut:[230,.3,2600], Q:1.4, lvl:[.18,.45,.12], noise:[.03,.35], shiftLo:.4, shiftHi:.9, crackle:1}),
+    mk({id:"pickup", group:"Muscle & Trucks", name:"Pickup V8", sub:"Gas truck, burbly", fpr:4, idle:650, red:5400, gear:"truck",
+      osc:[["sawtooth",1,.5],["square",.5,.3],["sawtooth",2,.15]], lope:.3, shaper:2.8,
+      cut:[220,.28,2000], Q:1.2, lvl:[.17,.42,.1], noise:[.04,.4]}),
+    mk({id:"cummins", group:"Muscle & Trucks", name:"Diesel inline-6", sub:"Heavy-duty clatter, turbo whine", fpr:3, idle:750, red:3200, tick:500, gear:"diesel",
+      osc:[["square",1,.4],["sawtooth",2,.3],["sawtooth",.5,.2]], lope:.15, shaper:3.4,
+      cut:[300,.5,2500], Q:1.2, lvl:[.2,.4,.1], noise:[.05,.35], clatter:.35, turbo:[.025,1500,1.0], shiftLo:.5, shiftHi:.9}),
+    mk({id:"powerstroke", group:"Muscle & Trucks", name:"Diesel V8", sub:"Uneven rumble and clatter", fpr:4, idle:650, red:3800, tick:500, gear:"diesel",
+      osc:[["square",1,.4],["sawtooth",2,.25],["square",.5,.25]], lope:.35, shaper:3.5,
+      cut:[260,.45,2200], Q:1.2, lvl:[.2,.42,.1], noise:[.05,.35], clatter:.3, turbo:[.02,1400,1.0], shiftLo:.5, shiftHi:.9}),
+    mk({id:"rig", group:"Muscle & Trucks", name:"Big rig", sub:"Slow-revving, 8 gears", fpr:3, idle:600, red:2100, tick:500, gear:"rig",
+      osc:[["square",1,.45],["sawtooth",2,.25],["sawtooth",.5,.25]], lope:.1, shaper:3.8,
+      cut:[220,.6,1800], Q:1.0, lvl:[.22,.42,.08], noise:[.05,.3], clatter:.45, turbo:[.04,1300,1.2], shiftLo:.55, shiftHi:.92}),
+
+    // ---- Everyday ----
+    mk({id:"eco4", group:"Everyday", name:"Economy four", sub:"Regular commuter car", fpr:2, idle:800, red:6200, gear:"eco",
+      osc:[["sawtooth",1,.4],["sawtooth",2,.25],["square",1,.1]], lope:.02, shaper:1.4,
+      cut:[300,.3,1200], Q:.8, lvl:[.18,.4,.14], noise:[.03,.25], shiftLo:.3, shiftHi:.75}),
+    mk({id:"v6", group:"Everyday", name:"V6 sedan", sub:"Smooth family car", fpr:3, idle:750, red:6500, gear:"sedan",
+      osc:[["sawtooth",1,.45],["sawtooth",2,.28],["sawtooth",.5,.08]], lope:.06, shaper:1.8,
+      cut:[300,.35,1800], Q:1.0, lvl:[.18,.45,.15], noise:[.03,.3], shiftLo:.3, shiftHi:.8}),
+    mk({id:"boxer4", group:"Everyday", name:"Boxer four", sub:"Rally-car rumble and burble", fpr:2, idle:800, red:6800, gear:"sedan",
+      osc:[["sawtooth",1,.45],["square",.5,.45],["sawtooth",2,.2]], lope:.75, shaper:2.6,
+      cut:[280,.35,2200], Q:1.2, lvl:[.15,.38,.1], noise:[.04,.4], turbo:[.02,2000,.9], crackle:1, shiftLo:.38, shiftHi:.9}),
+    mk({id:"vtwin", group:"Everyday", name:"V-twin cruiser", sub:"Potato-potato motorcycle", fpr:1, idle:900, red:5600, gear:"bike",
+      osc:[["square",2,.45],["sawtooth",4,.3],["sawtooth",1,.3]], lope:.9, shaper:3.5,
+      cut:[250,.3,2200], Q:1.3, lvl:[.18,.45,.1], noise:[.04,.35], shiftLo:.4, shiftHi:.9, crackle:1}),
+    mk({id:"bike4", group:"Everyday", name:"Sport bike four", sub:"12,000 rpm shriek", fpr:2, idle:1300, red:12000, gear:"bike",
+      osc:[["sawtooth",1,.45],["sawtooth",2,.35],["square",3,.1]], shaper:2.4,
+      cut:[800,.7,8000], Q:1.6, lvl:[.12,.38,.2], noise:[.05,.55], nf:[700,.4], shiftLo:.5, shiftHi:.95, crackle:1}),
+
+    // ---- Fun ----
+    mk({id:"ev", group:"Fun", name:"Electric whine", sub:"Silent idle, rising hum", fpr:6, idle:0, red:14000, gear:"ev",
+      osc:[["sine",1,.5],["sine",2,.22],["triangle",3,.08]], shaper:.35,
+      cut:[7000,0,0], Q:.7, lvl:[0,.55,.18], noise:[0,.02], nf:[3000,.1]}),
+    mk({id:"jet", group:"Fun", name:"Jet turbine", sub:"Spool-up roar", fpr:4, idle:3000, red:14000, gear:"ev",
+      osc:[["sine",1,.3],["sine",1.5,.2],["sawtooth",2,.1]], shaper:.5,
+      cut:[4000,.2,3000], Q:.8, lvl:[.2,.4,.26], noise:[.12,.7], nf:[1200,.35], turbo:[.06,2500,.3]})
+  ];
+  // spread tick sizes by redline for the gauge
+  ENGINES.forEach(e => { e.gears = GEARS[e.gear]; e.nGears = e.gears.length - 1;
+    if (e.tick === 1000 && e.red < 6000 && e.red >= 3000) e.tick = 500; });
+
   // ---------- State ----------
+  let P = ENGINES[0];
   const S = {
-    started: false,
-    mode: "gps",            // "gps" | "demo"
-    useMph: false,
-    speed: 0,               // km/h (smoothed, used for sound)
-    throttle: 0,            // 0..1 smoothed
-    throttleRaw: 0,
-    rpm: IDLE,
-    gear: 1,
-    lastShift: 0,
-    shiftCut: 0,            // seconds of remaining throttle cut after a shift
-    // GPS
+    started: false, mode: "gps", useMph: false,
+    speed: 0, throttle: 0, throttleRaw: 0, rpm: P.idle, gear: 1, lastShift: 0, shiftCut: 0,
     gps: { v: 0, t: 0, a: 0, lastLat: null, lastLon: null, lastT: 0, ok: false, fixes: 0 },
-    // manual inputs
-    revHeld: false, gasHeld: false, brakeHeld: false, park: true,
-    demoSpeed: 0,
-    prevThrottle: 0,
+    revHeld: false, gasHeld: false, brakeHeld: false, park: true, demoSpeed: 0, prevThrottle: 0
   };
 
   // ---------- Audio ----------
   let ctx = null, A = null;
+  const NSLOTS = 4;
 
   function makeNoiseBuffer(c, seconds) {
     const len = Math.floor(c.sampleRate * seconds);
@@ -125,10 +211,9 @@
     for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
     return buf;
   }
-
   function shaperCurve(k) {
-    const n = 2048, c = new Float32Array(n);
-    for (let i = 0; i < n; i++) { const x = (i / (n - 1)) * 2 - 1; c[i] = Math.tanh(k * x); }
+    const n = 2048, c = new Float32Array(n), nrm = Math.tanh(k);
+    for (let i = 0; i < n; i++) { const x = (i / (n - 1)) * 2 - 1; c[i] = Math.tanh(k * x) / nrm; }
     return c;
   }
 
@@ -137,59 +222,68 @@
     if (!AC) throw new Error("Web Audio is not supported in this browser.");
     ctx = new AC({ latencyHint: "interactive" });
 
-    const master = ctx.createGain();
-    master.gain.value = 0.45;
+    const master = ctx.createGain(); master.gain.value = 0.2;
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -14; comp.ratio.value = 6; comp.attack.value = 0.005; comp.release.value = 0.15;
     master.connect(comp); comp.connect(ctx.destination);
 
-    // Tonal bank: firing-order harmonics
-    const o1 = ctx.createOscillator(); o1.type = "sawtooth";
-    const o2 = ctx.createOscillator(); o2.type = "square";     // half-order lope
-    const o3 = ctx.createOscillator(); o3.type = "sawtooth";   // 2nd harmonic
-    const g1 = ctx.createGain(); g1.gain.value = 0.55;
-    const g2 = ctx.createGain(); g2.gain.value = 0.30;
-    const g3 = ctx.createGain(); g3.gain.value = 0.22;
-    o1.connect(g1); o2.connect(g2); o3.connect(g3);
-
     const mix = ctx.createGain();
-    g1.connect(mix); g2.connect(mix); g3.connect(mix);
-
-    const shaper = ctx.createWaveShaper();
-    shaper.curve = shaperCurve(3.2); shaper.oversample = "2x";
-
-    const lp = ctx.createBiquadFilter();
-    lp.type = "lowpass"; lp.frequency.value = 600; lp.Q.value = 1.4;
-
-    // Lope (uneven firing burble): gain modulated at half firing frequency
+    const oscs = [], gains = [];
+    for (let i = 0; i < NSLOTS; i++) {
+      const o = ctx.createOscillator(); const g = ctx.createGain(); g.gain.value = 0;
+      o.connect(g); g.connect(mix); oscs.push(o); gains.push(g);
+    }
+    const shaper = ctx.createWaveShaper(); shaper.oversample = "2x";
+    const lp = ctx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 600; lp.Q.value = 1.2;
     const lope = ctx.createGain(); lope.gain.value = 0.8;
     const lfo = ctx.createOscillator(); lfo.type = "sine";
-    const lfoDepth = ctx.createGain(); lfoDepth.gain.value = 0.3;
+    const lfoDepth = ctx.createGain(); lfoDepth.gain.value = 0;
     lfo.connect(lfoDepth); lfoDepth.connect(lope.gain);
-
-    const level = ctx.createGain(); level.gain.value = 0.0;
-
+    const level = ctx.createGain(); level.gain.value = 0;
     mix.connect(shaper); shaper.connect(lp); lp.connect(lope); lope.connect(level);
 
-    // Intake / exhaust roar
     const nbuf = makeNoiseBuffer(ctx, 2);
+    // roar
     const n1 = ctx.createBufferSource(); n1.buffer = nbuf; n1.loop = true;
     const nbp = ctx.createBiquadFilter(); nbp.type = "bandpass"; nbp.frequency.value = 500; nbp.Q.value = 0.8;
     const ng = ctx.createGain(); ng.gain.value = 0;
     n1.connect(nbp); nbp.connect(ng); ng.connect(level);
-
-    // Crackle on lift-off
+    // crackle / blow-off
     const n2 = ctx.createBufferSource(); n2.buffer = nbuf; n2.loop = true;
     const chp = ctx.createBiquadFilter(); chp.type = "bandpass"; chp.frequency.value = 1400; chp.Q.value = 0.7;
     const cg = ctx.createGain(); cg.gain.value = 0;
     n2.connect(chp); chp.connect(cg); cg.connect(level);
+    // diesel clatter: high noise gated by a square wave at firing rate
+    const n3 = ctx.createBufferSource(); n3.buffer = nbuf; n3.loop = true;
+    const hp = ctx.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 1800;
+    const clg = ctx.createGain(); clg.gain.value = 0;
+    const co = ctx.createOscillator(); co.type = "square";
+    const cd = ctx.createGain(); cd.gain.value = 0;
+    n3.connect(hp); hp.connect(clg); clg.connect(level); co.connect(cd); cd.connect(clg.gain);
+    // turbo whistle
+    const wo = ctx.createOscillator(); wo.type = "sine";
+    const wg = ctx.createGain(); wg.gain.value = 0;
+    wo.connect(wg); wg.connect(level);
 
     level.connect(master);
 
     const t0 = ctx.currentTime;
-    o1.start(t0); o2.start(t0); o3.start(t0); lfo.start(t0); n1.start(t0); n2.start(t0);
+    oscs.forEach(o => o.start(t0));
+    [lfo, co, wo, n1, n2, n3].forEach(s => s.start(t0));
 
-    A = { master, o1, o2, o3, lfo, lfoDepth, lp, level, nbp, ng, cg };
+    A = { master, oscs, gains, shaper, lp, lfo, lfoDepth, level, nbp, ng, cg, chp, co, cd, wo, wg };
+    applyEngineAudio();
+  }
+
+  function applyEngineAudio() {
+    if (!A) return;
+    A.shaper.curve = shaperCurve(P.shaper);
+    A.lp.Q.value = P.Q;
+    for (let i = 0; i < NSLOTS; i++) {
+      const s = P.osc[i];
+      if (s) { A.oscs[i].type = s[0]; A.gains[i].gain.value = s[2]; }
+      else { A.gains[i].gain.value = 0; }
+    }
   }
 
   function crackle() {
@@ -203,35 +297,54 @@
       A.cg.gain.exponentialRampToValueAtTime(0.001, at + 0.04);
     }
   }
+  function blowoff() {
+    if (!A) return;
+    const t = ctx.currentTime;
+    A.cg.gain.setValueAtTime(0, t);
+    A.cg.gain.linearRampToValueAtTime(0.7, t + 0.02);
+    A.cg.gain.exponentialRampToValueAtTime(0.001, t + 0.4);
+  }
 
   function updateAudio(now) {
     if (!A) return;
     const t = ctx.currentTime, tc = 0.03;
     const rpm = S.rpm;
-    let thr = S.shiftCut > 0 ? 0 : S.throttle;
-    const f = (rpm / 60) * CYL_FIRINGS_PER_REV;
+    const thr = S.shiftCut > 0 ? 0 : S.throttle;
+    const f = (rpm / 60) * P.fpr;
+    const rpmN = Math.min(1, rpm / P.red);
 
-    A.o1.frequency.setTargetAtTime(f, t, tc);
-    A.o2.frequency.setTargetAtTime(f / 2, t, tc);
-    A.o3.frequency.setTargetAtTime(f * 2, t, tc);
-    A.lfo.frequency.setTargetAtTime(f / 2, t, tc);
+    for (let i = 0; i < NSLOTS; i++) {
+      const s = P.osc[i];
+      if (s) A.oscs[i].frequency.setTargetAtTime(Math.max(0, f * s[1]), t, tc);
+    }
+    A.lfo.frequency.setTargetAtTime(f * P.lopeMult, t, tc);
+    A.lfoDepth.gain.setTargetAtTime(P.lope * (1 - rpmN) * (1 - 0.5 * thr), t, tc);
 
-    const rpmN = Math.min(1, rpm / REDLINE);
-    // lope is strongest near idle, fades as revs rise
-    A.lfoDepth.gain.setTargetAtTime(0.38 * (1 - rpmN) * (1 - 0.5 * thr), t, tc);
+    let kick = 1;
+    if (P.kick && rpm > P.kick[0]) kick = 1 + (P.kick[1] - 1) * Math.min(1, (rpm - P.kick[0]) / 300);
 
-    const cutoff = 260 + rpm * 0.38 + thr * thr * 3600;
-    A.lp.frequency.setTargetAtTime(cutoff, t, tc);
+    const cutoff = (P.cut[0] + rpm * P.cut[1] + thr * thr * P.cut[2]) * kick;
+    A.lp.frequency.setTargetAtTime(Math.min(cutoff, 18000), t, tc);
 
-    let lvl = 0.16 + 0.42 * thr + 0.12 * rpmN;
-    // rev limiter flutter (only when revving in place)
-    if (rpm > LIMITER && (S.revHeld || (S.mode === "demo" && S.park && S.gasHeld))) {
+    let lvl = (P.lvl[0] + P.lvl[1] * thr + P.lvl[2] * rpmN) * kick;
+    if (rpm > P.red * 0.99 && (S.revHeld || (S.mode === "demo" && S.park && S.gasHeld))) {
       lvl *= (Math.sin(now * 0.001 * 2 * Math.PI * 14) > 0 ? 1 : 0.25);
     }
     A.level.gain.setTargetAtTime(lvl, t, 0.02);
 
-    A.nbp.frequency.setTargetAtTime(280 + rpm * 0.45, t, tc);
-    A.ng.gain.setTargetAtTime(0.03 + 0.55 * thr * rpmN, t, tc);
+    A.nbp.frequency.setTargetAtTime(Math.min(P.nf[0] + rpm * P.nf[1], 12000), t, tc);
+    A.ng.gain.setTargetAtTime(P.noise[0] + P.noise[1] * thr * rpmN, t, tc);
+
+    // diesel clatter
+    A.co.frequency.setTargetAtTime(Math.max(1, f), t, tc);
+    A.cd.gain.setTargetAtTime(P.clatter * (0.3 + 0.7 * thr), t, tc);
+    // turbo whistle
+    if (P.turbo) {
+      A.wo.frequency.setTargetAtTime(Math.min(P.turbo[1] + rpm * P.turbo[2], 12000), t, tc);
+      A.wg.gain.setTargetAtTime(P.turbo[0] * thr * rpmN * rpmN, t, tc);
+    } else {
+      A.wg.gain.setTargetAtTime(0, t, tc);
+    }
   }
 
   // ---------- GPS ----------
@@ -241,7 +354,6 @@
     const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * r) * Math.cos(lat2 * r) * Math.sin(dLon / 2) ** 2;
     return 2 * R * Math.asin(Math.min(1, Math.sqrt(a)));
   }
-
   function onGps(pos) {
     const g = S.gps, c = pos.coords, tNow = pos.timestamp / 1000;
     let v = (typeof c.speed === "number" && isFinite(c.speed)) ? c.speed : null;
@@ -263,30 +375,21 @@
     const acc = isFinite(c.accuracy) ? Math.round(c.accuracy) : "?";
     $("status").textContent = "GPS locked (±" + acc + " m). Fixes: " + g.fixes + ". Speed is read on-device only.";
   }
-
   function onGpsErr(e) {
-    const msg = e.code === 1 ? "Location permission denied. Allow it in the browser to use GPS mode, or use Demo."
-      : e.code === 2 ? "Location unavailable. Check GPS signal."
-      : "Location timed out, retrying.";
-    $("status").textContent = msg;
+    $("status").textContent = e.code === 1 ? "Location permission denied. Allow it in the browser to use GPS mode, or use Demo."
+      : e.code === 2 ? "Location unavailable. Check GPS signal." : "Location timed out, retrying.";
   }
-
   let watchId = null;
   function startGps() {
     if (!("geolocation" in navigator)) { $("status").textContent = "Geolocation not supported. Use Demo mode."; return; }
     if (watchId !== null) return;
-    watchId = navigator.geolocation.watchPosition(onGps, onGpsErr,
-      { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 });
+    watchId = navigator.geolocation.watchPosition(onGps, onGpsErr, { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 });
   }
-  function stopGps() {
-    if (watchId !== null) { navigator.geolocation.clearWatch(watchId); watchId = null; }
-  }
+  function stopGps() { if (watchId !== null) { navigator.geolocation.clearWatch(watchId); watchId = null; } }
 
   // ---------- Wake lock ----------
   let wake = null;
-  async function keepAwake() {
-    try { if ("wakeLock" in navigator) wake = await navigator.wakeLock.request("screen"); } catch (_) {}
-  }
+  async function keepAwake() { try { if ("wakeLock" in navigator) wake = await navigator.wakeLock.request("screen"); } catch (_) {} }
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") {
       if (S.started) keepAwake();
@@ -296,27 +399,23 @@
 
   // ---------- Simulation ----------
   function pickGear(speedKmh, thr) {
-    const shiftRpm = 2200 + thr * 3800;
-    for (let g = 1; g <= 6; g++) {
-      if (speedKmh / GEAR_TOP[g] * REDLINE <= shiftRpm) return g;
+    const shiftRpm = P.red * (P.shiftLo + thr * (P.shiftHi - P.shiftLo));
+    for (let g = 1; g <= P.nGears; g++) {
+      if (speedKmh / P.gears[g] * P.red <= shiftRpm) return g;
     }
-    return 6;
+    return P.nGears;
   }
 
   function step(dt, now) {
     const nowS = now / 1000;
-    let targetSpeed = S.speed;       // km/h
-    let thrRaw = 0;
-    let freeRev = false;             // revving in neutral/park
+    let targetSpeed = S.speed, thrRaw = 0, freeRev = false;
 
     if (S.mode === "gps") {
       const g = S.gps;
       if (g.ok) {
         const age = Math.min(2, Math.max(0, performance.timeOrigin / 1000 + now / 1000 - g.t));
-        // Extrapolate between 1 Hz fixes using estimated acceleration (hides GPS lag)
         const vPred = Math.max(0, g.v + g.a * Math.min(age, 1.2));
         targetSpeed = vPred * MS_TO_KMH;
-        // GPS goes stale: bleed to zero
         if (age >= 2) targetSpeed = 0;
         const a = g.a;
         if (targetSpeed > 3) {
@@ -327,12 +426,11 @@
       }
       if (S.revHeld && targetSpeed < 4) { freeRev = true; thrRaw = 1; }
     } else {
-      // Demo physics
       if (S.park) {
         if (S.gasHeld) { freeRev = true; thrRaw = 1; }
         S.demoSpeed = Math.max(0, S.demoSpeed - 30 * dt);
       } else {
-        let a = -1.2 - S.demoSpeed * 0.004;            // coast drag (km/h per s)
+        let a = -1.2 - S.demoSpeed * 0.004;
         if (S.gasHeld) { thrRaw = 1; a += Math.max(2, 28 - S.demoSpeed * 0.1); }
         if (S.brakeHeld) a -= 45;
         S.demoSpeed = Math.max(0, Math.min(260, S.demoSpeed + a * dt));
@@ -342,48 +440,48 @@
       targetSpeed = S.demoSpeed;
     }
 
-    // Smooth speed for display/gearing (fast, keeps it responsive)
     const k = 1 - Math.exp(-dt * 10);
     S.speed += (targetSpeed - S.speed) * k;
     if (S.speed < 0.3 && targetSpeed === 0) S.speed = 0;
 
-    // Throttle smoothing: quick attack, slower release
     S.throttleRaw = thrRaw;
     const tk = 1 - Math.exp(-dt * (thrRaw > S.throttle ? 12 : 5));
     S.throttle += (thrRaw - S.throttle) * tk;
 
-    // Lift-off crackle
-    if (S.prevThrottle - S.throttle > 0.02 && S.prevThrottle > 0.6 && S.rpm > 3000 && S.throttle < 0.5) crackle();
+    // Lift-off effects
+    if (S.prevThrottle - S.throttle > 0.02 && S.prevThrottle > 0.6 && S.rpm > P.red * 0.45 && S.throttle < 0.5) {
+      if (P.turbo && P.id !== "jet" && P.clatter === 0) blowoff();
+      else if (P.crackle) crackle();
+    }
     S.prevThrottle = S.throttle;
 
     // Gearbox
     if (S.shiftCut > 0) S.shiftCut = Math.max(0, S.shiftCut - dt);
     if (freeRev || S.speed < 2) {
       S.gear = 1;
-    } else if (nowS - S.lastShift > 0.7) {
+    } else if (P.nGears > 1 && nowS - S.lastShift > 0.7) {
       const ng = pickGear(S.speed, S.throttle);
       if (ng !== S.gear) {
         const up = ng > S.gear;
         S.gear = ng; S.lastShift = nowS;
-        if (up && S.throttle > 0.5) { S.shiftCut = 0.18; if (Math.random() < 0.6) setTimeout(crackle, 60); }
-        if (!up && S.throttle > 0.3) crackle();
+        if (up && S.throttle > 0.5) { S.shiftCut = 0.18; if (P.crackle && Math.random() < 0.6) setTimeout(crackle, 60); }
+        if (!up && S.throttle > 0.3 && P.crackle) crackle();
       }
     }
 
     // RPM
     let target;
     if (freeRev) {
-      target = IDLE + S.throttle * (REDLINE - IDLE);
+      target = P.idle + S.throttle * (P.red - P.idle);
     } else {
-      const wheelRpm = S.speed / GEAR_TOP[S.gear] * REDLINE;
-      // clutch slip pulls revs up a bit from a standstill under power
-      target = Math.max(IDLE, wheelRpm) + (S.speed < 20 ? S.throttle * 900 * (1 - S.speed / 20) : 0);
+      const wheelRpm = S.speed / P.gears[S.gear] * P.red;
+      target = Math.max(P.idle, wheelRpm) + (S.speed < 20 ? S.throttle * 900 * (P.red / 6500) * (1 - S.speed / 20) : 0);
     }
-    target = Math.min(REDLINE, target);
+    target = Math.min(P.red, target);
     const rk = 1 - Math.exp(-dt * (target > S.rpm ? 9 : 4.5));
     S.rpm += (target - S.rpm) * rk;
-    if (S.shiftCut > 0) S.rpm -= 1800 * dt;       // rev drop during shift
-    S.rpm = Math.max(IDLE, Math.min(REDLINE, S.rpm));
+    if (S.shiftCut > 0) S.rpm -= 1800 * (P.red / 6500) * dt;
+    S.rpm = Math.max(P.idle, Math.min(P.red, S.rpm));
   }
 
   // ---------- UI ----------
@@ -391,31 +489,63 @@
   function drawGauge() {
     const w = cv.width, h = cv.height, cx = w / 2, cy = h * 0.92, r = Math.min(w * 0.46, h * 0.86);
     g2.clearRect(0, 0, w, h);
-    const a0 = Math.PI * 1.0, a1 = Math.PI * 2.0, maxR = 8000;
+    const a0 = Math.PI, a1 = Math.PI * 2;
+    const maxR = Math.ceil(P.red * 1.1 / P.tick) * P.tick;
     g2.lineWidth = 26; g2.lineCap = "butt";
     g2.strokeStyle = "#1c222a"; g2.beginPath(); g2.arc(cx, cy, r, a0, a1); g2.stroke();
-    // redline zone
-    g2.strokeStyle = "#5a1d12"; g2.beginPath(); g2.arc(cx, cy, r, a0 + (6500 / maxR) * Math.PI, a1); g2.stroke();
-    // active arc
+    g2.strokeStyle = "#5a1d12"; g2.beginPath(); g2.arc(cx, cy, r, a0 + (P.red / maxR) * Math.PI, a1); g2.stroke();
     const frac = Math.min(1, S.rpm / maxR);
-    g2.strokeStyle = S.rpm > 6000 ? "#ff2d2d" : "#ff5a1f";
+    g2.strokeStyle = S.rpm > P.red * 0.92 ? "#ff2d2d" : "#ff5a1f";
     g2.beginPath(); g2.arc(cx, cy, r, a0, a0 + frac * Math.PI); g2.stroke();
-    // ticks
     g2.fillStyle = "#8b95a1"; g2.font = "22px system-ui"; g2.textAlign = "center"; g2.textBaseline = "middle";
-    for (let i = 0; i <= 8; i++) {
-      const a = a0 + (i / 8) * Math.PI;
-      g2.fillText(String(i), cx + Math.cos(a) * (r - 40), cy + Math.sin(a) * (r - 40));
+    const n = Math.round(maxR / P.tick);
+    for (let i = 0; i <= n; i++) {
+      const a = a0 + (i * P.tick / maxR) * Math.PI;
+      const v = i * P.tick / 1000;
+      g2.fillText(P.tick < 1000 ? v.toFixed(1) : String(v), cx + Math.cos(a) * (r - 40), cy + Math.sin(a) * (r - 40));
     }
   }
-
   function render() {
     const sp = S.useMph ? S.speed / 1.609344 : S.speed;
     $("speed").textContent = String(Math.round(sp));
     $("unit").firstChild.textContent = (S.useMph ? "mph" : "km/h") + " · ";
     $("rpmText").textContent = String(Math.round(S.rpm / 10) * 10);
-    $("gear").textContent = (S.speed < 2 || S.gear === 0) ? "N" : String(S.gear);
+    $("gear").textContent = (S.speed < 2) ? "N" : String(S.gear);
     $("barFill").style.width = Math.round(S.throttle * 100) + "%";
     drawGauge();
+  }
+
+  // ---------- Engine picker ----------
+  function buildPicker() {
+    const root = $("enginesPanel");
+    const groups = [];
+    ENGINES.forEach((e, i) => {
+      let gr = groups.find(x => x.name === e.group);
+      if (!gr) { gr = { name: e.group, items: [] }; groups.push(gr); }
+      gr.items.push(i);
+    });
+    groups.forEach(gr => {
+      const h = document.createElement("h2"); h.textContent = gr.name; root.appendChild(h);
+      const grid = document.createElement("div"); grid.className = "grid"; root.appendChild(grid);
+      gr.items.forEach(i => {
+        const e = ENGINES[i];
+        const b = document.createElement("button");
+        b.className = "eng"; b.dataset.idx = String(i); b.type = "button";
+        const t = document.createElement("span"); t.textContent = e.name;
+        const s = document.createElement("small"); s.textContent = e.sub;
+        b.appendChild(t); b.appendChild(s);
+        b.addEventListener("click", () => selectEngine(i));
+        grid.appendChild(b);
+      });
+    });
+  }
+  function selectEngine(i) {
+    P = ENGINES[i];
+    S.rpm = P.idle; S.gear = 1; S.shiftCut = 0; S.prevThrottle = 0;
+    applyEngineAudio();
+    $("engName").textContent = P.name;
+    document.querySelectorAll(".eng").forEach(b => b.classList.toggle("on", b.dataset.idx === String(i)));
+    try { localStorage.setItem("engineId", P.id); } catch (_) {}
   }
 
   // ---------- Main loop ----------
@@ -437,7 +567,6 @@
     ["pointerup", "pointercancel", "pointerleave"].forEach(ev => el.addEventListener(ev, up));
     el.addEventListener("contextmenu", e => e.preventDefault());
   }
-
   function setMode(m) {
     S.mode = m;
     $("modeGps").classList.toggle("on", m === "gps");
@@ -457,16 +586,11 @@
       keepAwake();
       if (S.mode === "gps") startGps();
       $("vol").dispatchEvent(new Event("input"));
-    } catch (e) {
-      $("status").textContent = "Audio error: " + e.message;
-    }
+    } catch (e) { $("status").textContent = "Audio error: " + e.message; }
   });
-
   $("modeGps").addEventListener("click", () => setMode("gps"));
   $("modeDemo").addEventListener("click", () => setMode("demo"));
-  $("unitBtn").addEventListener("click", () => {
-    S.useMph = !S.useMph; $("unitBtn").textContent = S.useMph ? "km/h" : "mph";
-  });
+  $("unitBtn").addEventListener("click", () => { S.useMph = !S.useMph; $("unitBtn").textContent = S.useMph ? "km/h" : "mph"; });
   $("parkBtn").addEventListener("click", () => {
     S.park = !S.park;
     $("parkBtn").classList.toggle("on", S.park);
@@ -475,12 +599,17 @@
   $("vol").addEventListener("input", e => {
     if (!A) return;
     const v = Number(e.target.value) / 100;
-    A.master.gain.setTargetAtTime(v * v, ctx.currentTime, 0.02); // perceptual curve
+    A.master.gain.setTargetAtTime(v * v, ctx.currentTime, 0.02);
   });
   hold($("gasBtn"), () => { S.gasHeld = true; }, () => { S.gasHeld = false; });
   hold($("brakeBtn"), () => { S.brakeHeld = true; }, () => { S.brakeHeld = false; });
   hold($("revBtn"), () => { S.revHeld = true; }, () => { S.revHeld = false; });
 
+  buildPicker();
+  let startIdx = 0;
+  try { const id = localStorage.getItem("engineId"); const i = ENGINES.findIndex(e => e.id === id); if (i >= 0) startIdx = i; } catch (_) {}
+  selectEngine(startIdx);
+  window.__engines = ENGINES; window.__select = selectEngine; window.__S = S; // test hooks
   requestAnimationFrame(frame);
 })();
 </script>
