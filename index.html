@@ -226,7 +226,9 @@
       <div class="pageTitle">Settings</div>
       <div class="scroller">
         <div class="set"><div class="l"><b>Volume</b><span>Keep it low enough to hear sirens and horns.</span></div>
-          <input id="vol" type="range" min="0" max="100" value="45" aria-label="Volume"></div>
+          <input id="vol" type="range" min="0" max="100" value="50" aria-label="Volume"></div>
+        <div class="set"><div class="l"><b>Test sound</b><span>Plays a short rev with the selected engine so you can check the volume and speakers.</span></div>
+          <button class="pill on" id="testBtn">Play test rev</button></div>
         <div class="set"><div class="l"><b>Drive source</b><span>GPS follows your real speed. Demo lets you test at a desk or while parked.</span></div>
           <div class="seg" id="segMode"><button data-v="gps" class="on">GPS</button><button data-v="demo">Demo</button></div></div>
         <div class="set"><div class="l"><b>Sound core</b><span>Realistic models each cylinder firing through an exhaust. Classic is the lighter synth, used automatically if your browser can't run Realistic.</span></div>
@@ -541,16 +543,17 @@ registerProcessor('engine-proc', EngineProc);
   // ---------- State ----------
   let P = ENGINES[0];
   const S = {
-    started: false, mode: "gps", useMph: false, realOn: true, realAvailable: false, vol: 45,
+    started: false, mode: "gps", useMph: false, realOn: true, realAvailable: false, vol: 50,
     speed: 0, throttle: 0, throttleRaw: 0, rpm: P.idle, gear: 1, lastShift: 0, shiftCut: 0,
     gps: { v: 0, t: 0, a: 0, lastLat: null, lastLon: null, lastT: 0, ok: false, fixes: 0, acc: null, err: null },
-    revHeld: false, gasHeld: false, brakeHeld: false, park: true, demoSpeed: 0, prevThrottle: 0,
+    test: 0, revHeld: false, gasHeld: false, brakeHeld: false, park: true, demoSpeed: 0, prevThrottle: 0,
     pedalDown: false, filter: "All"
   };
 
   // ---------- Audio ----------
   let ctx = null, A = null;
   const NSLOTS = 4;
+  const VOLG = 3.2; // output gain at full volume (squared curve)
   const useReal = () => !!(A && A.real && S.realOn && P.real);
 
   function makeNoiseBuffer(c, seconds) {
@@ -577,10 +580,12 @@ registerProcessor('engine-proc', EngineProc);
     ctx = new AC({ latencyHint: "interactive" });
     try { ctx.resume(); } catch (_) {}
 
-    const master = ctx.createGain(); master.gain.value = 0.2;
+    const master = ctx.createGain(); master.gain.value = 0.8;
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -14; comp.ratio.value = 6; comp.attack.value = 0.005; comp.release.value = 0.15;
-    master.connect(comp); comp.connect(ctx.destination);
+    const limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -6; limiter.knee.value = 0; limiter.ratio.value = 20; limiter.attack.value = 0.001; limiter.release.value = 0.08;
+    master.connect(comp); comp.connect(limiter); limiter.connect(ctx.destination);
 
     // ----- Classic core -----
     const mix = ctx.createGain();
@@ -813,6 +818,9 @@ registerProcessor('engine-proc', EngineProc);
       targetSpeed = S.demoSpeed;
     }
 
+    if (S.test && nowS - S.test < 2.6) {          // test rev overrides input
+      freeRev = true; thrRaw = Math.pow(Math.sin(Math.PI * (nowS - S.test) / 2.6), 0.8);
+    }
     const k = 1 - Math.exp(-dt * 10);
     S.speed += (targetSpeed - S.speed) * k;
     if (S.speed < 0.3 && targetSpeed === 0) S.speed = 0;
@@ -982,7 +990,7 @@ registerProcessor('engine-proc', EngineProc);
   $("vol").addEventListener("input", e => {
     S.vol = Number(e.target.value); save("vol", S.vol);
     if (!A) return;
-    const v = S.vol / 100; A.master.gain.setTargetAtTime(v * v, ctx.currentTime, 0.02);
+    const v = S.vol / 100; A.master.gain.setTargetAtTime(VOLG * v * v, ctx.currentTime, 0.02);
   });
 
   function setMode(m) {
@@ -1004,7 +1012,7 @@ registerProcessor('engine-proc', EngineProc);
         S.started = true;
         keepAwake();
         if (S.mode === "gps") startGps();
-        const v = S.vol / 100; A.master.gain.setTargetAtTime(v * v, ctx.currentTime, 0.02);
+        const v = S.vol / 100; A.master.gain.setTargetAtTime(VOLG * v * v, ctx.currentTime, 0.02);
         refreshSettingsUI();
       } catch (e) { S.gps.err = "Audio error: " + e.message; }
       starting = null;
@@ -1034,6 +1042,8 @@ registerProcessor('engine-proc', EngineProc);
   $("parkBtn").addEventListener("click", () => {
     S.park = !S.park; $("parkBtn").classList.toggle("on", S.park); $("parkBtn").textContent = S.park ? "Park" : "Drive";
   });
+
+  $("testBtn").addEventListener("click", async () => { await ensureStarted(); S.test = performance.now() / 1000; });
 
   // keyboard (desktop testing)
   window.addEventListener("keydown", e => { if (e.code === "Space" && !e.repeat) { e.preventDefault(); pedalDown(); } if (e.code === "KeyB") S.brakeHeld = true; });
