@@ -3,95 +3,266 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
-<title>Engine Sound</title>
+<title>Engine Audio</title>
 <style>
-  :root { --bg:#0b0d10; --panel:#14181d; --line:#252b33; --text:#e8ecf1; --dim:#8b95a1; --accent:#ff5a1f; }
-  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; user-select:none; }
+  :root {
+    --bg:#06080a; --panel:rgba(255,255,255,.035); --panel2:rgba(255,255,255,.06);
+    --line:rgba(255,255,255,.09); --line2:rgba(255,255,255,.22);
+    --text:#eef2f6; --dim:#8a95a2; --faint:#5d6773; --ok:#3ddc84; --warn:#ffb020; --red:#ff4d4d;
+    --glow:#cfe4ff;
+  }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; user-select:none; -webkit-user-select:none; }
   html,body { margin:0; background:var(--bg); color:var(--text);
-    font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
-  #app { max-width:980px; margin:0 auto; padding:16px; display:grid; gap:14px; }
-  h1 { margin:0; font-size:18px; letter-spacing:.12em; text-transform:uppercase; color:var(--dim); font-weight:600; }
-  h2 { margin:0 0 8px; font-size:13px; letter-spacing:.1em; text-transform:uppercase; color:var(--dim); font-weight:600; }
-  .panel { background:var(--panel); border:1px solid var(--line); border-radius:16px; padding:16px; }
-  #gaugeWrap { position:relative; }
-  canvas { width:100%; height:auto; display:block; }
-  #readout { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; pointer-events:none; padding-top:30px; }
-  #speed { font-size:64px; font-weight:700; font-variant-numeric:tabular-nums; line-height:1; }
-  #unit { color:var(--dim); font-size:14px; margin-top:4px; }
-  #gear { margin-top:8px; font-size:26px; font-weight:700; color:var(--accent); }
-  #engName { margin-top:6px; font-size:14px; color:var(--dim); }
-  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
-  button { font:inherit; color:var(--text); background:#1c222a; border:1px solid var(--line); border-radius:12px;
-    padding:14px 18px; font-size:17px; font-weight:600; min-height:54px; cursor:pointer; }
-  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; flex:1; }
-  button.on { outline:2px solid var(--accent); }
-  button.pedal { flex:1; min-height:84px; font-size:20px; touch-action:none; }
-  button:active { filter:brightness(1.25); }
-  label { color:var(--dim); font-size:14px; min-width:70px; }
-  input[type=range] { flex:1; min-width:140px; height:36px; accent-color:var(--accent); }
-  #bar { height:10px; background:#0d1013; border-radius:6px; overflow:hidden; border:1px solid var(--line); flex:1; }
-  #barFill { height:100%; width:0%; background:var(--accent); transition:width .05s linear; }
-  #status { color:var(--dim); font-size:13px; line-height:1.4; }
-  .warn { color:#d9b36a; font-size:13px; line-height:1.4; }
-  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:10px; margin-bottom:14px; }
-  .grid:last-child { margin-bottom:0; }
-  .eng { text-align:left; padding:12px 14px; min-height:62px; display:flex; flex-direction:column; gap:2px; }
-  .eng small { color:var(--dim); font-weight:500; font-size:13px; }
-  .ver { color:var(--dim); font-size:12px; text-align:center; }
-  [hidden] { display:none !important; }
+    font-family:Inter,"SF Pro Display","Segoe UI",system-ui,-apple-system,Roboto,sans-serif; }
+  body { min-height:100vh; min-height:100dvh;
+    background:radial-gradient(1200px 700px at 45% 30%, #11161b 0%, #07090b 60%, #050607 100%); }
+  button { font:inherit; color:inherit; cursor:pointer; border:0; background:none; }
+  svg { display:block; }
+
+  /* ---------- shell ---------- */
+  #shell { height:100vh; height:100dvh; overflow:hidden; display:grid; gap:0;
+    grid-template-columns:112px minmax(0,1fr) minmax(340px,31%);
+    grid-template-rows:64px minmax(0,1fr) 84px;
+    grid-template-areas:"top top top" "rail stage picker" "rail foot1 foot2"; }
+  #shell.noPicker { grid-template-columns:112px minmax(0,1fr); grid-template-areas:"top top" "rail stage" "rail foot1"; }
+  #shell.noPicker #picker, #shell.noPicker #foot2 { display:none; }
+
+  #top { grid-area:top; display:flex; align-items:center; justify-content:space-between; padding:0 28px;
+    border-bottom:1px solid var(--line); background:linear-gradient(180deg,rgba(255,255,255,.05),rgba(255,255,255,0)); }
+  .brand { display:flex; align-items:center; gap:14px; letter-spacing:.42em; font-size:15px; font-weight:600; color:#cfd6de; }
+  .brand i { width:46px; height:22px; display:block; background:linear-gradient(135deg,#e9edf1 0%,#7f8892 55%,#2a2f35 100%);
+    clip-path:polygon(0 100%,38% 12%,100% 100%,62% 70%); }
+  .brand span, #clock { white-space:nowrap; }
+  .sys { display:flex; align-items:center; gap:18px; color:var(--dim); font-size:15px; }
+  .sys .sep { width:1px; height:20px; background:var(--line); }
+  .sys svg { width:20px; height:20px; stroke:currentColor; fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+  #clock { color:#dfe5ec; font-weight:600; letter-spacing:.03em; font-variant-numeric:tabular-nums; }
+
+  /* ---------- rail ---------- */
+  #rail { grid-area:rail; display:flex; flex-direction:column; justify-content:flex-start; gap:6px; padding:22px 10px;
+    border-right:1px solid var(--line); background:linear-gradient(90deg,rgba(255,255,255,.035),rgba(255,255,255,0)); }
+  .nav { position:relative; display:flex; flex-direction:column; align-items:center; gap:8px; padding:20px 4px 16px;
+    border-radius:16px; color:var(--dim); font-size:15px; font-weight:500; min-height:96px; justify-content:center; }
+  .nav svg { width:34px; height:34px; stroke:currentColor; fill:none; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+  .nav.on { color:#fff; background:linear-gradient(90deg,rgba(255,255,255,.10),rgba(255,255,255,.02)); }
+  .nav.on::before { content:""; position:absolute; left:-10px; top:18%; bottom:18%; width:4px; border-radius:0 4px 4px 0; background:#fff; box-shadow:0 0 14px #fff; }
+  .nav:active { filter:brightness(1.4); }
+
+  /* ---------- stage ---------- */
+  #stage { grid-area:stage; position:relative; padding:22px 28px 8px; overflow:hidden; display:flex; flex-direction:column; }
+  .page { display:none; flex:1; min-height:0; flex-direction:column; }
+  .page.on { display:flex; }
+  .eyebrow { text-align:center; letter-spacing:.34em; font-size:clamp(20px,2.4vw,30px); font-weight:600; color:#e6ebf0; margin:2px 0 6px; text-transform:uppercase; }
+  .eyebrow b { color:#7e8995; font-weight:600; }
+  #sub { text-align:center; color:var(--dim); font-size:clamp(15px,1.5vw,19px); min-height:26px; }
+
+  #gaugeWrap { position:relative; width:min(560px,92%); margin:6px auto 0; aspect-ratio:2/1.08; }
+  #gauge { width:100%; height:100%; display:block; }
+  #readout { position:absolute; left:0; right:0; bottom:6%; display:flex; flex-direction:column; align-items:center; pointer-events:none; }
+  #speed { font-size:clamp(52px,6.4vw,88px); font-weight:700; line-height:1; font-variant-numeric:tabular-nums; letter-spacing:-.02em; text-shadow:0 0 30px rgba(207,228,255,.25); }
+  #unit { margin-top:2px; font-size:clamp(13px,1.3vw,17px); color:var(--dim); letter-spacing:.14em; text-transform:uppercase; }
+  #gearPill { margin-top:10px; padding:5px 18px; border-radius:999px; border:1px solid var(--line2); font-weight:700; letter-spacing:.2em; font-size:clamp(14px,1.4vw,18px); color:#fff; background:rgba(255,255,255,.05); }
+
+  #pedalZone { flex:1; min-height:170px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; padding:6px 0 10px; }
+  #pedalWrap { position:relative; width:min(340px,64%); aspect-ratio:1.5; filter:drop-shadow(0 22px 26px rgba(0,0,0,.65)); }
+  #pedalWrap::after { content:""; position:absolute; left:-12%; right:-12%; bottom:-14%; height:40%;
+    background:radial-gradient(closest-side, rgba(207,228,255,calc(.10 + var(--thr,0)*.45)), transparent); pointer-events:none; }
+  #pedal { position:absolute; inset:0; padding:0; touch-action:none; transform-origin:50% 100%;
+    transform:perspective(800px) rotateX(calc(var(--thr,0)*16deg)) translateY(calc(var(--thr,0)*5px)); transition:transform .05s linear; }
+  #pedal .face { position:absolute; inset:0; clip-path:polygon(8% 0,92% 0,100% 100%,0 100%);
+    background:linear-gradient(180deg,#eef1f4 0%,#aeb5bd 7%,#6a7178 30%,#3a3f45 70%,#22262a 100%); }
+  #pedal .face::before { content:""; position:absolute; inset:0; background:linear-gradient(90deg,rgba(255,255,255,.18),transparent 22%,transparent 78%,rgba(255,255,255,.16)); }
+  #pedal .slots { position:absolute; inset:17% 15% 15%; display:flex; justify-content:space-between; gap:5%; }
+  #pedal .slot { flex:1; border-radius:8px; background:linear-gradient(180deg,#050607,#0d0f11); box-shadow:inset 0 3px 8px #000, 0 1px 0 rgba(255,255,255,.18); }
+  #pedal .lip { position:absolute; left:0; right:0; bottom:0; height:9%; background:linear-gradient(180deg,#14171a,#050607); clip-path:polygon(0 0,100% 0,100% 100%,0 100%); }
+  #pedal.down .slot { background:linear-gradient(180deg,#030405,#0a0c0e); }
+  #demoCtl { display:none; gap:12px; }
+  #demoCtl.on { display:flex; }
+  .pill { padding:12px 22px; border-radius:999px; border:1px solid var(--line2); font-weight:600; font-size:16px; background:var(--panel2); letter-spacing:.04em; min-height:48px; }
+  .pill.on { background:#fff; color:#06080a; border-color:#fff; }
+
+  /* ---------- footer ---------- */
+  #foot1 { grid-area:foot1; display:flex; align-items:center; padding:0 28px 16px; }
+  #statusCard { display:flex; align-items:center; gap:16px; padding:12px 20px; border:1px solid var(--line); border-radius:16px; background:var(--panel); }
+  #dot { width:14px; height:14px; border-radius:50%; background:var(--faint); box-shadow:0 0 0 4px rgba(255,255,255,.04); }
+  #dot.ok { background:var(--ok); box-shadow:0 0 14px var(--ok); }
+  #dot.warn { background:var(--warn); box-shadow:0 0 14px var(--warn); }
+  #stTitle { font-weight:600; font-size:17px; }
+  #stSub { color:var(--dim); font-size:14px; margin-top:1px; max-width:46ch; }
+  #eq { display:flex; align-items:flex-end; gap:4px; height:30px; padding-left:16px; margin-left:4px; border-left:1px solid var(--line); }
+  #eq i { width:5px; border-radius:2px; background:linear-gradient(180deg,#fff,#8fa3b8); height:20%; }
+  #foot2 { grid-area:foot2; padding:0 20px 16px 16px; display:flex; }
+  #advBtn { flex:1; display:flex; align-items:center; gap:18px; padding:0 24px; border:1px solid var(--line); border-radius:16px; background:var(--panel); font-size:19px; font-weight:500; }
+  #advBtn svg { width:26px; height:26px; stroke:currentColor; fill:none; stroke-width:1.7; stroke-linecap:round; }
+  #advBtn .chev { margin-left:auto; width:22px; height:22px; color:var(--dim); }
+
+  /* ---------- picker ---------- */
+  #picker { grid-area:picker; display:flex; flex-direction:column; min-height:0; padding:22px 20px 8px 16px; border-left:1px solid var(--line);
+    background:linear-gradient(270deg,rgba(255,255,255,.04),rgba(255,255,255,0)); }
+  #pickHead { letter-spacing:.34em; font-size:18px; font-weight:600; color:#d6dce3; padding:2px 6px 14px; border-bottom:1px solid var(--line); margin-bottom:12px; }
+  #chips { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px; }
+  .chip { padding:9px 15px; border-radius:999px; border:1px solid var(--line); color:var(--dim); font-size:14px; font-weight:600; min-height:40px; }
+  .chip.on { background:#fff; color:#06080a; border-color:#fff; }
+  #list { flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:10px; padding:2px 4px 10px 2px; scrollbar-width:thin; scrollbar-color:#3a424b transparent; }
+  .row { display:flex; align-items:center; gap:16px; padding:12px 16px; min-height:78px; text-align:left; border:1px solid var(--line); border-radius:14px; background:var(--panel); }
+  .row .gl { width:54px; height:54px; flex:none; display:grid; place-items:center; border-radius:12px; background:rgba(255,255,255,.04); }
+  .row .gl svg { width:44px; height:44px; fill:#aeb8c3; }
+  .row .tx { flex:1; min-width:0; }
+  .row .nm { font-size:19px; font-weight:600; letter-spacing:.01em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .row .sb { font-size:14px; color:var(--dim); margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .row .ck { width:28px; height:28px; flex:none; border-radius:7px; border:2px solid var(--faint); display:grid; place-items:center; }
+  .row .ck svg { width:18px; height:18px; stroke:#06080a; fill:none; stroke-width:3.2; stroke-linecap:round; stroke-linejoin:round; opacity:0; }
+  .row.on { border:2px solid #fff; background:rgba(255,255,255,.07); box-shadow:0 0 22px rgba(207,228,255,.10); padding:11px 15px; }
+  .row.on .gl svg { fill:#fff; }
+  .row.on .ck { background:#fff; border-color:#fff; }
+  .row.on .ck svg { opacity:1; }
+  .row:active { filter:brightness(1.35); }
+
+  /* ---------- sub pages ---------- */
+  .pageTitle { letter-spacing:.34em; font-size:clamp(20px,2.2vw,28px); font-weight:600; text-transform:uppercase; margin:2px 0 18px; color:#e6ebf0; }
+  .scroller { flex:1; min-height:0; overflow-y:auto; padding:0 4px 20px 0; scrollbar-width:thin; scrollbar-color:#3a424b transparent; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:14px; }
+  .card { padding:18px 20px; border:1px solid var(--line); border-radius:16px; background:var(--panel); }
+  .card .k { font-size:13px; letter-spacing:.2em; text-transform:uppercase; color:var(--dim); }
+  .card .v { margin-top:8px; font-size:40px; font-weight:700; font-variant-numeric:tabular-nums; }
+  .card .v small { font-size:16px; color:var(--dim); font-weight:500; margin-left:6px; }
+  .card .t { font-size:18px; font-weight:600; margin-top:10px; }
+  .bar { height:10px; border-radius:6px; background:#0c0f12; border:1px solid var(--line); overflow:hidden; margin-top:14px; }
+  .bar i { display:block; height:100%; width:0; background:linear-gradient(90deg,#8fa3b8,#fff); }
+  .set { display:flex; align-items:center; justify-content:space-between; gap:20px; padding:20px 22px; border:1px solid var(--line); border-radius:16px; background:var(--panel); margin-bottom:12px; flex-wrap:wrap; }
+  .set .l b { display:block; font-size:19px; font-weight:600; }
+  .set .l span { display:block; color:var(--dim); font-size:14px; margin-top:3px; max-width:46ch; line-height:1.35; }
+  .seg { display:flex; border:1px solid var(--line2); border-radius:999px; padding:4px; background:rgba(0,0,0,.35); }
+  .seg button { padding:12px 22px; border-radius:999px; font-weight:600; font-size:16px; color:var(--dim); min-height:48px; }
+  .seg button.on { background:#fff; color:#06080a; }
+  .seg button[disabled] { opacity:.35; }
+  input[type=range] { width:min(340px,100%); height:40px; accent-color:#fff; }
+  .about p { color:#b3bcc6; font-size:16px; line-height:1.55; max-width:70ch; margin:0 0 14px; }
+  .about b { color:#fff; }
+  .warnBox { border:1px solid rgba(255,176,32,.4); background:rgba(255,176,32,.07); color:#f1cf8a; padding:14px 18px; border-radius:14px; font-size:15px; line-height:1.5; max-width:70ch; margin-top:6px; }
+
+  /* ---------- responsive ---------- */
+  @media (max-width:980px) {
+    #shell { height:auto; min-height:100vh; min-height:100dvh; overflow:visible; }
+    #shell, #shell.noPicker { grid-template-columns:minmax(0,1fr); grid-template-rows:56px auto auto auto auto 76px;
+      grid-template-areas:"top" "stage" "picker" "foot1" "foot2" "rail"; }
+    #rail { position:sticky; bottom:0; z-index:5; flex-direction:row; justify-content:space-around; padding:6px 8px; border-right:0; border-top:1px solid var(--line); background:#0a0d10; }
+    .nav { min-height:60px; padding:6px 10px; flex:1; gap:3px; font-size:12px; }
+    .nav svg { width:26px; height:26px; }
+    .nav.on::before { left:18%; right:18%; top:-6px; bottom:auto; width:auto; height:3px; border-radius:0 0 4px 4px; }
+    #stage { padding:14px 14px 4px; overflow:visible; }
+    #picker { border-left:0; border-top:1px solid var(--line); padding:16px 14px 8px; }
+    #list { max-height:none; overflow:visible; }
+    #foot1 { padding:8px 14px 12px; } #foot2 { padding:0 14px 14px; } #advBtn { min-height:64px; }
+    #top { padding:0 16px; } .brand { letter-spacing:.22em; font-size:12px; gap:10px; } .brand i { width:34px; }
+    #pedalWrap { width:min(300px,70%); }
+    #stSub { max-width:30ch; }
+    #shell.noPicker #picker, #shell.noPicker #foot2 { display:none; }
+  }
+  @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
-<div id="app">
-  <h1>Engine Sound</h1>
+<div id="shell">
+  <header id="top">
+    <div class="brand"><i></i><span>ENGINE AUDIO</span></div>
+    <div class="sys">
+      <svg viewBox="0 0 24 24"><path d="M5 9l14 8-7 4V3l7 4L5 15"/></svg>
+      <span class="sep"></span>
+      <svg viewBox="0 0 24 24"><path d="M2 9a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19.5" r="1" fill="currentColor"/></svg>
+      <span class="sep"></span>
+      <span id="clock">--:--</span>
+    </div>
+  </header>
 
-  <div class="panel" id="gaugeWrap">
-    <canvas id="gauge" width="800" height="440"></canvas>
-    <div id="readout">
-      <div id="speed">0</div>
-      <div id="unit">km/h &middot; <span id="rpmText">800</span> rpm</div>
-      <div id="gear">N</div>
-      <div id="engName"></div>
+  <nav id="rail" aria-label="Main">
+    <button class="nav on" data-page="Engine"><svg viewBox="0 0 32 32"><path d="M5 16v0M9 11v10M13 6v20M17 10v12M21 4v24M25 11v10M29 16v0"/></svg>Engine</button>
+    <button class="nav" data-page="Vehicle"><svg viewBox="0 0 32 32"><path d="M4 20l2.5-7.5A3 3 0 0 1 9.3 10.5h13.4a3 3 0 0 1 2.8 2L28 20v4a1.5 1.5 0 0 1-1.5 1.5H24a2 2 0 0 1-2-2v0H10v0a2 2 0 0 1-2 2H5.5A1.5 1.5 0 0 1 4 24z"/><circle cx="9" cy="19.5" r="1.2"/><circle cx="23" cy="19.5" r="1.2"/></svg>Vehicle</button>
+    <button class="nav" data-page="Settings"><svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="4.2"/><path d="M16 3.5v4M16 24.5v4M3.5 16h4M24.5 16h4M7.2 7.2l2.8 2.8M22 22l2.8 2.8M24.8 7.2L22 10M10 22l-2.8 2.8"/></svg>Settings</button>
+    <button class="nav" data-page="About"><svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="12"/><path d="M16 14.5v7M16 10.2v.4"/></svg>About</button>
+  </nav>
+
+  <main id="stage">
+    <section class="page on" id="pageEngine">
+      <div class="eyebrow">Engine <b>Sounds</b></div>
+      <div id="sub">Press the pedal to start</div>
+      <div id="gaugeWrap">
+        <canvas id="gauge" width="1120" height="604"></canvas>
+        <div id="readout">
+          <div id="speed">0</div>
+          <div id="unit"><span id="unitTxt">km/h</span> &middot; <span id="rpmText">0</span> rpm</div>
+          <div id="gearPill">N</div>
+        </div>
+      </div>
+      <div id="pedalZone">
+        <div id="pedalWrap">
+          <button id="pedal" aria-label="Pedal: hold to rev the engine">
+            <div class="face"><div class="slots"><i class="slot"></i><i class="slot"></i><i class="slot"></i><i class="slot"></i><i class="slot"></i><i class="slot"></i></div></div>
+            <div class="lip"></div>
+          </button>
+        </div>
+        <div id="demoCtl">
+          <button class="pill" id="brakeBtn">Brake</button>
+          <button class="pill on" id="parkBtn">Park</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="page" id="pageVehicle">
+      <div class="pageTitle">Vehicle</div>
+      <div class="scroller"><div class="cards">
+        <div class="card"><div class="k">Speed</div><div class="v"><span id="vSpeed">0</span><small id="vUnit">km/h</small></div></div>
+        <div class="card"><div class="k">Engine speed</div><div class="v"><span id="vRpm">0</span><small>rpm</small></div></div>
+        <div class="card"><div class="k">Gear</div><div class="v"><span id="vGear">N</span></div></div>
+        <div class="card"><div class="k">Throttle (estimated)</div><div class="v"><span id="vThr">0</span><small>%</small></div><div class="bar"><i id="vThrBar"></i></div></div>
+        <div class="card"><div class="k">Drive source</div><div class="t" id="vMode">GPS</div></div>
+        <div class="card"><div class="k">GPS</div><div class="t" id="vGps">Not started</div></div>
+        <div class="card"><div class="k">Engine</div><div class="t" id="vEng">-</div></div>
+        <div class="card"><div class="k">Sound core</div><div class="t" id="vCore">-</div></div>
+      </div></div>
+    </section>
+
+    <section class="page" id="pageSettings">
+      <div class="pageTitle">Settings</div>
+      <div class="scroller">
+        <div class="set"><div class="l"><b>Volume</b><span>Keep it low enough to hear sirens and horns.</span></div>
+          <input id="vol" type="range" min="0" max="100" value="45" aria-label="Volume"></div>
+        <div class="set"><div class="l"><b>Drive source</b><span>GPS follows your real speed. Demo lets you test at a desk or while parked.</span></div>
+          <div class="seg" id="segMode"><button data-v="gps" class="on">GPS</button><button data-v="demo">Demo</button></div></div>
+        <div class="set"><div class="l"><b>Sound core</b><span>Realistic models each cylinder firing through an exhaust. Classic is the lighter synth, used automatically if your browser can't run Realistic.</span></div>
+          <div class="seg" id="segCore"><button data-v="real" class="on">Realistic</button><button data-v="classic">Classic</button></div></div>
+        <div class="set"><div class="l"><b>Units</b><span>Speed display.</span></div>
+          <div class="seg" id="segUnit"><button data-v="kmh" class="on">km/h</button><button data-v="mph">mph</button></div></div>
+      </div>
+    </section>
+
+    <section class="page" id="pageAbout">
+      <div class="pageTitle">About</div>
+      <div class="scroller about">
+        <p><b>Engine Audio v4</b> plays synthesized engine sounds through your car's speakers. Everything runs in this browser page. No recordings, no accounts, nothing sent anywhere.</p>
+        <p>Your speed comes from GPS and stays on this device. The app estimates throttle from how fast you are accelerating, so the sound follows your driving closely but not your exact pedal position.</p>
+        <p>Not affiliated with Tesla or any car maker. Engine names describe the style of sound only.</p>
+        <div class="warnBox">Choose your engine while parked. Keep the volume low enough to hear emergency vehicles. Do not use the screen while driving.</div>
+      </div>
+    </section>
+  </main>
+
+  <aside id="picker">
+    <div id="pickHead">SELECT ENGINE</div>
+    <div id="chips"></div>
+    <div id="list"></div>
+  </aside>
+
+  <div id="foot1">
+    <div id="statusCard">
+      <div id="dot"></div>
+      <div><div id="stTitle">Ready</div><div id="stSub">Tap the pedal to start</div></div>
+      <div id="eq"><i></i><i></i><i></i><i></i><i></i></div>
     </div>
   </div>
-
-  <div class="panel">
-    <div class="row" style="margin-bottom:12px">
-      <button id="startBtn" class="primary">Start engine</button>
-      <button id="modeGps" class="on">GPS</button>
-      <button id="modeDemo">Demo</button>
-      <button id="unitBtn">mph</button>
-    </div>
-    <div class="row" style="margin-bottom:12px">
-      <label for="vol">Volume</label>
-      <input id="vol" type="range" min="0" max="100" value="45">
-    </div>
-    <div class="row">
-      <label>Throttle</label><div id="bar"><div id="barFill"></div></div>
-    </div>
+  <div id="foot2">
+    <button id="advBtn"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>Advanced Settings<svg class="chev" viewBox="0 0 24 24" style="stroke-width:2;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round"><path d="M9 5l7 7-7 7"/></svg></button>
   </div>
-
-  <div class="panel" id="enginesPanel"></div>
-
-  <div class="panel" id="demoPanel" hidden>
-    <div class="row" style="margin-bottom:10px">
-      <button id="parkBtn" class="on">Park (rev in place)</button>
-    </div>
-    <div class="row">
-      <button id="brakeBtn" class="pedal">Brake</button>
-      <button id="gasBtn" class="pedal">Gas (hold)</button>
-    </div>
-  </div>
-
-  <div class="panel" id="gpsPanel">
-    <div class="row" style="margin-bottom:10px">
-      <button id="revBtn" class="pedal" style="min-height:64px">Rev (hold, when stopped)</button>
-    </div>
-    <div id="status">Tap Start. The browser will ask for location access, used only to read your speed on-device.</div>
-  </div>
-
-  <div class="warn">Set this up while parked. Keep the volume low enough that you can still hear sirens and horns. Do not interact with the screen while driving.</div>
-  <div class="ver">Engine Sound v2 &middot; 19 synthesized engines</div>
 </div>
 
 <script>
@@ -99,6 +270,7 @@
 (() => {
   const MS_TO_KMH = 3.6;
   const $ = id => document.getElementById(id);
+  const XP = [1, .72, .92, .64, 1, .76, .86, .68]; // cross-plane V8 exhaust pulse pattern
 
   // ---------- Gearboxes: km/h at redline for each gear (index 0 unused) ----------
   const GEARS = {
@@ -113,96 +285,273 @@
     ev:     [0, 230]
   };
 
+  // ---------- Output level calibration for the Realistic core (filled by measurement) ----------
+  const CAL = /*CAL_START*/{"flatv8":0.666,"nascar":0.862,"v10":0.842,"v12":1.199,"w16":0.448,"flat6":0.914,"rotary":0.695,"vtec":0.969,"jdm6":0.971,"inline5":0.845,"smallblock":0.656,"muscle":1.288,"hellcat":1.112,"pickup":1.115,"cummins":1.457,"powerstroke":1.647,"rig":1.265,"eco4":2.045,"v6":1.684,"v6turbo":1.394,"boxer4":1.062,"inline3":0.975,"vtwin":0.906,"bike4":1.11}/*CAL_END*/;
+
   // ---------- Engine presets ----------
-  // fpr: firings per crank rev. osc: [waveform, multiple of firing freq, gain] (max 4)
-  // lvl: [base, per-throttle, per-rpm]. noise: [base, per-throttle]. nf: noise band [Hz, Hz per rpm]
-  // cut: [base Hz, Hz per rpm, Hz per throttle^2]. turbo: [gain, base Hz, Hz per rpm]
+  // fpr: firings per crank rev. osc/lvl/noise/cut/...: Classic synth.  real: Realistic core overrides.
   const D = { idle:800, shiftLo:.34, shiftHi:.88, lope:0, lopeMult:.5, Q:1.2, nf:[280,.45],
-              noise:[.03,.4], turbo:null, clatter:0, crackle:0, kick:null, tick:1000, gear:"sedan" };
+              noise:[.03,.4], turbo:null, clatter:0, crackle:0, kick:null, tick:1000, gear:"sedan", lay:"i", cyl:4 };
   const mk = o => Object.assign({}, D, o);
+  // defaults for the Realistic core
+  const RD = { pipes:[120,181], pw:[1,.7], fb:.8, damp:.45, form:[[180,2.5,.5],[420,3,.3]], drive:1.6,
+               crack:.2, crackMs:3, roar:.15, pd:.93, jit:.08, cut:[1800,.4,3000], nf:[300,.3], tone:.6, thump:1.5, thumpHz:170 };
 
   const ENGINES = [
     // ---- Racing ----
-    mk({id:"flatv8", group:"Racing", name:"Flat-plane V8", sub:"Supercar scream", fpr:4, idle:900, red:8200, gear:"sport",
-      osc:[["sawtooth",1,.5],["sawtooth",2,.34],["square",3,.12],["sine",.5,.15]], lope:.04, shaper:1.8,
-      cut:[500,.7,5200], Q:1.2, lvl:[.2,.58,.26], noise:[.03,.45], shiftLo:.45, shiftHi:.93, crackle:1}),
-    mk({id:"v10", group:"Racing", name:"V10", sub:"High-strung screamer", fpr:5, idle:1000, red:9000, gear:"sport",
-      osc:[["sawtooth",1,.5],["sawtooth",2,.35],["sawtooth",3,.2],["square",.5,.08]], lope:.03, shaper:2.0,
-      cut:[700,.8,6000], Q:1.3, lvl:[.2,.56,.28], noise:[.03,.5], shiftLo:.5, shiftHi:.95, crackle:1}),
-    mk({id:"v12", group:"Racing", name:"V12", sub:"Smooth exotic howl", fpr:6, idle:900, red:8500, gear:"sport",
-      osc:[["sawtooth",1,.4],["sawtooth",2,.35],["sawtooth",4,.15],["sine",.5,.1]], lope:.02, shaper:1.6,
-      cut:[600,.6,4500], Q:1.0, lvl:[.2,.57,.27], noise:[.025,.4], shiftLo:.45, shiftHi:.93, crackle:1}),
-    mk({id:"flat6", group:"Racing", name:"Flat-six", sub:"Rear-engine sports car", fpr:3, idle:900, red:7600, gear:"sport",
-      osc:[["sawtooth",1,.5],["square",1,.2],["sawtooth",2,.3],["sawtooth",3,.12]], lope:.08, shaper:2.2,
-      cut:[450,.55,4200], Q:1.6, lvl:[.15,.42,.15], noise:[.04,.5], shiftLo:.42, shiftHi:.92, crackle:1}),
-    mk({id:"rotary", group:"Racing", name:"Rotary", sub:"Buzzy 9,000 rpm brap", fpr:2, idle:1000, red:9000, gear:"sport",
-      osc:[["square",1,.35],["sawtooth",2,.4],["sawtooth",3,.3],["square",4,.15]], shaper:3.2,
-      cut:[900,.9,7000], Q:2.2, lvl:[.12,.38,.2], noise:[.05,.6], nf:[600,.5], shiftLo:.5, shiftHi:.95, crackle:1}),
-    mk({id:"vtec", group:"Racing", name:"VTEC four", sub:"Kicks in at 5,600", fpr:2, idle:900, red:8800, gear:"sport",
-      osc:[["sawtooth",1,.5],["sawtooth",2,.35],["square",3,.15]], lope:.02, shaper:2.4,
-      cut:[600,.9,6500], Q:1.8, lvl:[.12,.4,.18], noise:[.04,.55], kick:[5600,1.4], shiftLo:.5, shiftHi:.95, crackle:1}),
-    mk({id:"jdm6", group:"Racing", name:"Turbo inline-6", sub:"JDM, whistle and blow-off", fpr:3, idle:850, red:7200, gear:"sport",
-      osc:[["sawtooth",1,.5],["sawtooth",2,.3],["square",.5,.1],["sawtooth",3,.1]], lope:.05, shaper:2.5,
-      cut:[500,.5,4000], Q:1.4, lvl:[.15,.4,.15], noise:[.04,.5], turbo:[.05,1800,.7], shiftLo:.42, shiftHi:.92, crackle:1}),
+    mk({id:"flatv8", group:"Racing", name:"Flat-plane V8", sub:"Supercar scream", fpr:4, idle:900, red:8200, gear:"sport", cyl:8, lay:"v",
+      osc:[["pulse",1,.62],["sawtooth",2,.26],["sine",2,.34],["sawtooth",3,.1]], lope:.05, shaper:1.8,
+      cut:[420,.62,5200], Q:2.2, lvl:[.2,.58,.26], noise:[.03,.45], shiftLo:.45, shiftHi:.93, crackle:1,
+      real:{pipes:[210,317], fb:.82, damp:.6, form:[[300,3,.5],[900,3,.4]], drive:1.8, jit:.05, cut:[3000,.7,5000], crack:.35, crackMs:2}}),
+    mk({id:"nascar", group:"Racing", name:"NASCAR V8", sub:"Open-header thunder", fpr:4, idle:1800, red:9200, gear:"muscle", cyl:8, lay:"v",
+      osc:[["pulse",1,.55],["sawtooth",2,.3],["sine",2,.3],["square",.5,.2]], lope:.15, shaper:2.6,
+      cut:[500,.6,6000], Q:2, lvl:[.2,.56,.24], noise:[.04,.5], shiftLo:.6, shiftHi:.96, crackle:1,
+      real:{pipes:[150,226], fb:.7, damp:.55, form:[[240,2.5,.5],[800,3,.45]], drive:2.6, jit:.1, amps:XP, cut:[2600,.6,6000], crack:.6, crackMs:2.5, roar:.25}}),
+    mk({id:"v10", group:"Racing", name:"V10", sub:"High-strung screamer", fpr:5, idle:1000, red:9000, gear:"sport", cyl:10, lay:"v",
+      osc:[["pulse",1,.5],["sawtooth",2,.3],["sine",2,.3],["sawtooth",3,.2]], lope:.03, shaper:2.0,
+      cut:[520,.7,6000], Q:2.0, lvl:[.2,.56,.28], noise:[.03,.5], shiftLo:.5, shiftHi:.95, crackle:1,
+      real:{pipes:[240,362], fb:.8, damp:.6, form:[[320,3,.5],[1000,3,.4]], drive:1.9, jit:.04, cut:[3500,.7,5500], crack:.35, crackMs:2}}),
+    mk({id:"v12", group:"Racing", name:"V12", sub:"Smooth exotic howl", fpr:6, idle:900, red:8500, gear:"sport", cyl:12, lay:"v",
+      osc:[["fat",1,.5],["sine",2,.4],["sawtooth",2,.28],["sawtooth",4,.12]], lope:.02, shaper:1.6,
+      cut:[380,.5,4500], Q:1.6, lvl:[.2,.57,.27], noise:[.025,.4], shiftLo:.45, shiftHi:.93, crackle:1,
+      real:{pipes:[200,300], fb:.75, damp:.55, form:[[250,2,.5],[700,2.5,.4]], drive:1.5, jit:.03, cut:[2800,.5,4500], crack:.2, crackMs:3}}),
+    mk({id:"w16", group:"Racing", name:"W16 hypercar", sub:"Quad-turbo, 8.0L", fpr:8, idle:900, red:7000, gear:"sport", cyl:16, lay:"v",
+      osc:[["fat",1,.5],["sine",2,.38],["sawtooth",2,.26],["sawtooth",4,.1]], lope:.02, shaper:1.7,
+      cut:[450,.45,4500], Q:1.8, lvl:[.2,.55,.25], noise:[.03,.45], turbo:[.05,2000,.6], shiftLo:.45, shiftHi:.92, crackle:1,
+      real:{pipes:[170,257], fb:.8, damp:.5, form:[[220,2.5,.55],[640,2.5,.4]], drive:1.7, jit:.03, cut:[2400,.5,4500], crack:.25, crackMs:3}}),
+    mk({id:"flat6", group:"Racing", name:"Flat-six", sub:"Rear-engine sports car", fpr:3, idle:900, red:7600, gear:"sport", cyl:6, lay:"flat",
+      osc:[["pulse",1,.6],["sine",2,.4],["sawtooth",2,.3],["square",1,.14]], lope:.1, shaper:2.2,
+      cut:[330,.5,4200], Q:2.6, lvl:[.15,.42,.15], noise:[.04,.5], shiftLo:.42, shiftHi:.92, crackle:1,
+      real:{pipes:[150,226], fb:.84, damp:.5, form:[[200,3,.6],[600,3,.4]], drive:1.9, jit:.07, cut:[2200,.5,4200], crack:.3}}),
+    mk({id:"rotary", group:"Racing", name:"Rotary", sub:"Buzzy 9,000 rpm brap", fpr:2, idle:1000, red:9000, gear:"sport", cyl:2, lay:"rot",
+      osc:[["square",1,.35],["sawtooth",2,.4],["sawtooth",3,.3],["pulse",1,.25]], shaper:3.2,
+      cut:[700,.9,7000], Q:2.4, lvl:[.12,.38,.2], noise:[.05,.6], nf:[600,.5], shiftLo:.5, shiftHi:.95, crackle:1,
+      real:{pipes:[300,450], fb:.85, damp:.6, form:[[500,3,.5],[1400,3,.4]], drive:2.4, jit:.1, cut:[4000,.9,7000], crack:.5, roar:.25}}),
+    mk({id:"vtec", group:"Racing", name:"VTEC four", sub:"Kicks in at 5,600", fpr:2, idle:900, red:8800, gear:"sport", cyl:4, lay:"i",
+      osc:[["pulse",1,.45],["sawtooth",2,.36],["sine",2,.3],["square",3,.12]], lope:.02, shaper:2.4,
+      cut:[450,.85,6500], Q:2.2, lvl:[.12,.4,.18], noise:[.04,.55], kick:[5600,1.4], shiftLo:.5, shiftHi:.95, crackle:1,
+      real:{pipes:[260,390], fb:.8, damp:.55, form:[[350,3,.5],[1100,3,.4]], drive:1.9, jit:.05, cut:[3000,.8,6500], crack:.3}}),
+    mk({id:"jdm6", group:"Racing", name:"Turbo inline-6", sub:"JDM, whistle and blow-off", fpr:3, idle:850, red:7200, gear:"sport", cyl:6, lay:"i",
+      osc:[["fat",1,.55],["sine",2,.35],["sawtooth",2,.28],["square",.5,.12]], lope:.06, shaper:2.5,
+      cut:[360,.45,4000], Q:2.0, lvl:[.15,.4,.15], noise:[.04,.5], turbo:[.05,1800,.7], shiftLo:.42, shiftHi:.92, crackle:1,
+      real:{pipes:[170,256], fb:.82, damp:.5, form:[[230,3,.5],[700,3,.4]], drive:1.9, jit:.06, cut:[2200,.45,4000], crack:.3}}),
+    mk({id:"inline5", group:"Racing", name:"Inline-5", sub:"Warbling five-cylinder", fpr:2.5, idle:850, red:7000, gear:"sport", cyl:5, lay:"i",
+      osc:[["pulse",1,.5],["sine",2,.35],["sawtooth",2,.28],["square",.5,.12]], lope:.12, shaper:2.4,
+      cut:[380,.5,4000], Q:2.2, lvl:[.17,.46,.18], noise:[.04,.5], turbo:[.04,1800,.7], shiftLo:.42, shiftHi:.92, crackle:1,
+      real:{pipes:[170,257], fb:.82, damp:.5, form:[[240,3,.5],[760,3,.4]], drive:1.9, jit:.09, amps:[1,.85,1,.85,.92], cut:[1900,.45,4000], crack:.3}}),
 
     // ---- Muscle & Trucks ----
-    mk({id:"muscle", group:"Muscle & Trucks", name:"Big-block muscle V8", sub:"Lumpy cam, deep rumble", fpr:4, idle:700, red:6200, gear:"muscle",
-      osc:[["sawtooth",1,.55],["square",.5,.42],["sawtooth",2,.2]], lope:.55, shaper:3.4,
-      cut:[230,.3,2600], Q:1.4, lvl:[.18,.45,.12], noise:[.03,.35], shiftLo:.4, shiftHi:.9, crackle:1}),
-    mk({id:"pickup", group:"Muscle & Trucks", name:"Pickup V8", sub:"Gas truck, burbly", fpr:4, idle:650, red:5400, gear:"truck",
-      osc:[["sawtooth",1,.5],["square",.5,.3],["sawtooth",2,.15]], lope:.3, shaper:2.8,
-      cut:[220,.28,2000], Q:1.2, lvl:[.17,.42,.1], noise:[.04,.4]}),
-    mk({id:"cummins", group:"Muscle & Trucks", name:"Diesel inline-6", sub:"Heavy-duty clatter, turbo whine", fpr:3, idle:750, red:3200, tick:500, gear:"diesel",
-      osc:[["square",1,.4],["sawtooth",2,.3],["sawtooth",.5,.2]], lope:.15, shaper:3.4,
-      cut:[300,.5,2500], Q:1.2, lvl:[.2,.4,.1], noise:[.05,.35], clatter:.35, turbo:[.025,1500,1.0], shiftLo:.5, shiftHi:.9}),
-    mk({id:"powerstroke", group:"Muscle & Trucks", name:"Diesel V8", sub:"Uneven rumble and clatter", fpr:4, idle:650, red:3800, tick:500, gear:"diesel",
-      osc:[["square",1,.4],["sawtooth",2,.25],["square",.5,.25]], lope:.35, shaper:3.5,
-      cut:[260,.45,2200], Q:1.2, lvl:[.2,.42,.1], noise:[.05,.35], clatter:.3, turbo:[.02,1400,1.0], shiftLo:.5, shiftHi:.9}),
-    mk({id:"rig", group:"Muscle & Trucks", name:"Big rig", sub:"Slow-revving, 8 gears", fpr:3, idle:600, red:2100, tick:500, gear:"rig",
-      osc:[["square",1,.45],["sawtooth",2,.25],["sawtooth",.5,.25]], lope:.1, shaper:3.8,
-      cut:[220,.6,1800], Q:1.0, lvl:[.22,.42,.08], noise:[.05,.3], clatter:.45, turbo:[.04,1300,1.2], shiftLo:.55, shiftHi:.92}),
+    mk({id:"smallblock", group:"Muscle & Trucks", name:"Classic American V8", sub:"Small-block burble", fpr:4, idle:750, red:6000, gear:"muscle", cyl:8, lay:"v",
+      osc:[["pulse",1,.6],["sine",2,.45],["sine",3,.25],["square",.5,.28]], lope:.45, shaper:3.0,
+      cut:[220,.22,2400], Q:3, lvl:[.19,.48,.11], noise:[.03,.35], shiftLo:.4, shiftHi:.9, crackle:1,
+      real:{pipes:[100,150], fb:.84, damp:.42, form:[[120,3,.7],[280,3,.5]], drive:2.1, jit:.11, amps:XP, cut:[1000,.22,2500], crack:.25, roar:.12}}),
+    mk({id:"muscle", group:"Muscle & Trucks", name:"Big-block muscle V8", sub:"Lumpy cam, deep rumble", fpr:4, idle:700, red:6200, gear:"muscle", cyl:8, lay:"v",
+      osc:[["pulse",1,.7],["sine",2,.55],["sine",3,.3],["square",.5,.35]], lope:.6, shaper:3.4,
+      cut:[230,.2,2600], Q:3.2, lvl:[.2,.5,.12], noise:[.03,.35], shiftLo:.4, shiftHi:.9, crackle:1,
+      real:{pipes:[85,128], fb:.87, damp:.4, form:[[110,3,.7],[250,3,.5]], drive:2.3, jit:.14, amps:XP, cut:[900,.2,2600], crack:.25, roar:.1}}),
+    mk({id:"hellcat", group:"Muscle & Trucks", name:"Supercharged V8", sub:"Blower whine, 6.2L", fpr:4, idle:800, red:6500, gear:"muscle", cyl:8, lay:"v",
+      osc:[["pulse",1,.65],["sine",2,.5],["sine",3,.28],["square",.5,.3]], lope:.5, shaper:3.2,
+      cut:[240,.25,2800], Q:2.8, lvl:[.2,.5,.12], noise:[.03,.4], turbo:[.07,900,1.3], shiftLo:.4, shiftHi:.92, crackle:1,
+      real:{pipes:[95,143], fb:.85, damp:.42, form:[[120,3,.7],[300,3,.5]], drive:2.4, jit:.12, amps:XP, cut:[1000,.25,2800], crack:.3, roar:.14}}),
+    mk({id:"pickup", group:"Muscle & Trucks", name:"Pickup V8", sub:"Gas truck, burbly", fpr:4, idle:650, red:5400, gear:"truck", cyl:8, lay:"v",
+      osc:[["pulse",1,.62],["sine",2,.5],["sine",3,.22],["square",.5,.22]], lope:.32, shaper:2.8,
+      cut:[200,.2,2000], Q:2.8, lvl:[.19,.46,.1], noise:[.04,.4],
+      real:{pipes:[95,143], fb:.8, damp:.4, form:[[110,3,.6],[240,3,.4]], drive:2, jit:.1, amps:XP, cut:[800,.2,2000], crack:.15, roar:.14}}),
+    mk({id:"cummins", group:"Muscle & Trucks", name:"Diesel inline-6", sub:"Heavy-duty clatter, turbo whine", fpr:3, idle:750, red:3200, tick:500, gear:"diesel", cyl:6, lay:"i",
+      osc:[["fat",1,.65],["sine",2,.5],["sawtooth",2,.22],["square",.5,.18]], lope:.15, shaper:3.4,
+      cut:[250,.4,2500], Q:2.4, lvl:[.22,.44,.1], noise:[.05,.35], clatter:.4, turbo:[.025,1500,1.0], shiftLo:.5, shiftHi:.9,
+      real:{pipes:[75,113], fb:.78, damp:.35, form:[[90,3,.6],[220,3,.4]], drive:2.4, jit:.06, pd:.9, cut:[700,.4,2500], crack:.8, crackMs:5, roar:.2}}),
+    mk({id:"powerstroke", group:"Muscle & Trucks", name:"Diesel V8", sub:"Uneven rumble and clatter", fpr:4, idle:650, red:3800, tick:500, gear:"diesel", cyl:8, lay:"v",
+      osc:[["pulse",1,.6],["sine",2,.5],["sawtooth",2,.2],["square",.5,.35]], lope:.4, shaper:3.5,
+      cut:[220,.35,2200], Q:2.8, lvl:[.22,.46,.1], noise:[.05,.35], clatter:.34, turbo:[.02,1400,1.0], shiftLo:.5, shiftHi:.9,
+      real:{pipes:[80,120], fb:.8, damp:.35, form:[[100,3,.6],[240,3,.4]], drive:2.4, jit:.1, amps:XP, pd:.9, cut:[700,.35,2200], crack:.7, crackMs:5, roar:.2}}),
+    mk({id:"rig", group:"Muscle & Trucks", name:"Big rig", sub:"Slow-revving, 8 gears", fpr:3, idle:600, red:2100, tick:500, gear:"rig", cyl:6, lay:"i",
+      osc:[["fat",1,.7],["sine",2,.6],["sine",3,.25],["square",.5,.22]], lope:.12, shaper:3.8,
+      cut:[190,.5,1800], Q:2.6, lvl:[.24,.46,.08], noise:[.05,.3], clatter:.5, turbo:[.04,1300,1.2], shiftLo:.55, shiftHi:.92,
+      real:{pipes:[60,90], fb:.8, damp:.33, form:[[75,3,.6],[190,3,.4]], drive:2.5, jit:.06, pd:.9, cut:[500,.5,1800], crack:.9, crackMs:6, roar:.22}}),
 
     // ---- Everyday ----
-    mk({id:"eco4", group:"Everyday", name:"Economy four", sub:"Regular commuter car", fpr:2, idle:800, red:6200, gear:"eco",
-      osc:[["sawtooth",1,.4],["sawtooth",2,.25],["square",1,.1]], lope:.02, shaper:1.4,
-      cut:[300,.3,1200], Q:.8, lvl:[.18,.4,.14], noise:[.03,.25], shiftLo:.3, shiftHi:.75}),
-    mk({id:"v6", group:"Everyday", name:"V6 sedan", sub:"Smooth family car", fpr:3, idle:750, red:6500, gear:"sedan",
-      osc:[["sawtooth",1,.45],["sawtooth",2,.28],["sawtooth",.5,.08]], lope:.06, shaper:1.8,
-      cut:[300,.35,1800], Q:1.0, lvl:[.18,.45,.15], noise:[.03,.3], shiftLo:.3, shiftHi:.8}),
-    mk({id:"boxer4", group:"Everyday", name:"Boxer four", sub:"Rally-car rumble and burble", fpr:2, idle:800, red:6800, gear:"sedan",
-      osc:[["sawtooth",1,.45],["square",.5,.45],["sawtooth",2,.2]], lope:.75, shaper:2.6,
-      cut:[280,.35,2200], Q:1.2, lvl:[.15,.38,.1], noise:[.04,.4], turbo:[.02,2000,.9], crackle:1, shiftLo:.38, shiftHi:.9}),
-    mk({id:"vtwin", group:"Everyday", name:"V-twin cruiser", sub:"Potato-potato motorcycle", fpr:1, idle:900, red:5600, gear:"bike",
-      osc:[["square",2,.45],["sawtooth",4,.3],["sawtooth",1,.3]], lope:.9, shaper:3.5,
-      cut:[250,.3,2200], Q:1.3, lvl:[.18,.45,.1], noise:[.04,.35], shiftLo:.4, shiftHi:.9, crackle:1}),
-    mk({id:"bike4", group:"Everyday", name:"Sport bike four", sub:"12,000 rpm shriek", fpr:2, idle:1300, red:12000, gear:"bike",
-      osc:[["sawtooth",1,.45],["sawtooth",2,.35],["square",3,.1]], shaper:2.4,
-      cut:[800,.7,8000], Q:1.6, lvl:[.12,.38,.2], noise:[.05,.55], nf:[700,.4], shiftLo:.5, shiftHi:.95, crackle:1}),
+    mk({id:"eco4", group:"Everyday", name:"Economy four", sub:"Regular commuter car", fpr:2, idle:800, red:6200, gear:"eco", cyl:4, lay:"i",
+      osc:[["fat",1,.5],["sine",2,.35],["sawtooth",2,.2],["square",1,.06]], lope:.02, shaper:1.4,
+      cut:[330,.3,1500], Q:1.2, lvl:[.18,.4,.14], noise:[.03,.25], shiftLo:.3, shiftHi:.75,
+      real:{pipes:[140,211], fb:.6, damp:.4, form:[[200,2,.4],[500,2,.3]], drive:1.2, jit:.04, cut:[1200,.3,1500], crack:.1}}),
+    mk({id:"v6", group:"Everyday", name:"V6 sedan", sub:"Smooth family car", fpr:3, idle:750, red:6500, gear:"sedan", cyl:6, lay:"v",
+      osc:[["fat",1,.5],["sine",2,.4],["sawtooth",2,.24],["sawtooth",.5,.06]], lope:.06, shaper:1.8,
+      cut:[300,.3,1800], Q:1.5, lvl:[.18,.45,.15], noise:[.03,.3], shiftLo:.3, shiftHi:.8,
+      real:{pipes:[130,196], fb:.65, damp:.4, form:[[190,2,.45],[520,2.5,.3]], drive:1.3, jit:.05, cut:[1400,.3,1800], crack:.12}}),
+    mk({id:"v6turbo", group:"Everyday", name:"V6 Turbo", sub:"Turbocharged six", fpr:3, idle:800, red:6800, gear:"sedan", cyl:6, lay:"v",
+      osc:[["fat",1,.5],["sine",2,.4],["sawtooth",2,.26],["square",.5,.08]], lope:.08, shaper:2.2,
+      cut:[320,.35,3200], Q:2, lvl:[.18,.45,.16], noise:[.04,.4], turbo:[.04,1800,.7], crackle:1, shiftLo:.35, shiftHi:.85,
+      real:{pipes:[140,211], fb:.75, damp:.45, form:[[200,2.5,.5],[620,2.5,.35]], drive:1.6, jit:.06, cut:[1600,.35,3200], crack:.2}}),
+    mk({id:"boxer4", group:"Everyday", name:"Boxer four", sub:"Rally-car rumble and burble", fpr:2, idle:800, red:6800, gear:"sedan", cyl:4, lay:"flat",
+      osc:[["pulse",1,.6],["sine",2,.45],["square",.5,.45],["sawtooth",2,.15]], lope:.8, shaper:2.6,
+      cut:[260,.3,2200], Q:2.8, lvl:[.18,.42,.1], noise:[.04,.4], turbo:[.02,2000,.9], crackle:1, shiftLo:.38, shiftHi:.9,
+      real:{pipes:[110,166], fb:.85, damp:.4, form:[[140,3,.6],[360,3,.4]], drive:2.2, jit:.15, fire:[0,120,360,480], amps:[1,.85,1,.85], cut:[1200,.3,2200], crack:.25}}),
+    mk({id:"inline3", group:"Everyday", name:"Triple", sub:"Rorty three-cylinder", fpr:1.5, idle:900, red:6800, gear:"sedan", cyl:3, lay:"i",
+      osc:[["pulse",1,.6],["sine",2,.4],["sawtooth",2,.2],["square",.5,.2]], lope:.3, shaper:2.4,
+      cut:[300,.3,2400], Q:2.4, lvl:[.18,.42,.12], noise:[.04,.4], crackle:1, shiftLo:.38, shiftHi:.88,
+      real:{pipes:[120,181], fb:.78, damp:.42, form:[[170,3,.5],[480,3,.35]], drive:2, jit:.12, cut:[1200,.3,3000], crack:.25}}),
+    mk({id:"vtwin", group:"Everyday", name:"V-twin cruiser", sub:"Potato-potato motorcycle", fpr:1, idle:900, red:5600, gear:"bike", cyl:2, lay:"v",
+      osc:[["pulse",2,.6],["sine",4,.5],["sine",6,.3],["square",1,.3]], lope:.9, shaper:3.5,
+      cut:[240,.25,2200], Q:3.0, lvl:[.2,.5,.1], noise:[.04,.35], shiftLo:.4, shiftHi:.9, crackle:1,
+      real:{pipes:[100,150], fb:.8, damp:.4, form:[[130,3,.6],[320,3,.4]], drive:2.4, jit:.15, fire:[0,315], cut:[1000,.25,2200], crack:.3}}),
+    mk({id:"bike4", group:"Everyday", name:"Sport bike four", sub:"12,000 rpm shriek", fpr:2, idle:1300, red:12000, gear:"bike", cyl:4, lay:"i",
+      osc:[["pulse",1,.4],["sawtooth",2,.36],["sine",2,.2],["square",3,.1]], shaper:2.4,
+      cut:[650,.6,8000], Q:2.0, lvl:[.12,.38,.2], noise:[.05,.55], nf:[700,.4], shiftLo:.5, shiftHi:.95, crackle:1,
+      real:{pipes:[350,525], fb:.78, damp:.55, form:[[420,3,.5],[1300,3,.4]], drive:1.8, jit:.03, cut:[4000,.6,8000], crack:.3}}),
 
-    // ---- Fun ----
-    mk({id:"ev", group:"Fun", name:"Electric whine", sub:"Silent idle, rising hum", fpr:6, idle:0, red:14000, gear:"ev",
+    // ---- Fun (not combustion: Classic core only) ----
+    mk({id:"ev", group:"Fun", name:"Electric whine", sub:"Silent idle, rising hum", fpr:6, idle:0, red:14000, gear:"ev", cyl:0, lay:"ev",
       osc:[["sine",1,.5],["sine",2,.22],["triangle",3,.08]], shaper:.35,
       cut:[7000,0,0], Q:.7, lvl:[0,.55,.18], noise:[0,.02], nf:[3000,.1]}),
-    mk({id:"jet", group:"Fun", name:"Jet turbine", sub:"Spool-up roar", fpr:4, idle:3000, red:14000, gear:"ev",
+    mk({id:"jet", group:"Fun", name:"Jet turbine", sub:"Spool-up roar", fpr:4, idle:3000, red:14000, gear:"ev", cyl:0, lay:"jet",
       osc:[["sine",1,.3],["sine",1.5,.2],["sawtooth",2,.1]], shaper:.5,
       cut:[4000,.2,3000], Q:.8, lvl:[.2,.4,.26], noise:[.12,.7], nf:[1200,.35], turbo:[.06,2500,.3]})
   ];
-  // spread tick sizes by redline for the gauge
-  ENGINES.forEach(e => { e.gears = GEARS[e.gear]; e.nGears = e.gears.length - 1;
-    if (e.tick === 1000 && e.red < 6000 && e.red >= 3000) e.tick = 500; });
+
+  // Speakers can't reproduce much below ~80 Hz. For slow-firing engines (Classic core), lift the sine
+  // partials up the harmonic series so the deep thump lands in an audible range.
+  ENGINES.forEach(e => {
+    if (e.id !== "ev" && e.id !== "jet") {
+      const fi = e.idle / 60 * e.fpr;
+      const extra = Math.max(0, Math.ceil(80 / fi) - 1);
+      e.osc = e.osc.map(([t, m, g]) => {
+        if (t === "sine" && m >= 1) return [t, m + extra, g];
+        if (t === "pulse" || t === "fat") return [t, m, Math.min(1, g * 1.4)];
+        return [t, m, g];
+      });
+    }
+    e.gears = GEARS[e.gear]; e.nGears = e.gears.length - 1;
+    if (e.tick === 1000 && e.red < 6000 && e.red >= 3000) e.tick = 500;
+  });
+
+  function realCfg(e) {
+    const GD = { "Racing": { tone:.75, thump:1.3, thumpHz:220 }, "Muscle & Trucks": { tone:.45, thump:2.4, thumpHz:120 },
+                 "Everyday": { tone:.6, thump:1.8, thumpHz:160 } }[e.group] || {};
+    const r = Object.assign({}, RD, GD, e.real);
+    const n = Math.round(e.fpr * 2);
+    const fire = r.fire || Array.from({ length: n }, (_, i) => i * 720 / n);
+    const amps = fire.map((_, i) => r.amps ? r.amps[i % r.amps.length] : 1);
+    return { fire, amps, jit: r.jit, fb: r.fb, damp: r.damp, pipes: r.pipes, pw: r.pw, form: r.form, drive: r.drive,
+             crack: r.crack, crackMs: r.crackMs, roar: r.roar, pd: r.pd, cut: r.cut, nf: r.nf, red: e.red, out: CAL[e.id] || 1,
+             tone: r.tone, thump: r.thump, thumpHz: r.thumpHz };
+  }
+
+  // ---------- Realistic core: AudioWorklet ----------
+  // Each cylinder firing (real firing order, real timing) injects a pulse into two exhaust-pipe
+  // resonators (feedback delay lines), then body resonances, soft saturation and a load-dependent tone filter.
+  const WORKLET = `
+class EngineProc extends AudioWorkletProcessor {
+  static get parameterDescriptors() { return [
+    { name: 'rpm', defaultValue: 800, minValue: 0, maxValue: 30000, automationRate: 'k-rate' },
+    { name: 'thr', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' } ]; }
+  constructor(options) {
+    super();
+    this.c = null; this.phase = 0; this.rpmS = 800; this.thrS = 0; this.e = 0; this.rnd = 12345;
+    this.cenv = 0; this.nl = 0; this.hl = 0; this.ol = 0; this.dx = 0; this.dy = 0; this.xl = 0; this.sl = 0; this.tl = 0; this.kT = 0.02;
+    this.port.onmessage = ev => { if (ev.data && ev.data.cfg) this.configure(ev.data.cfg); };
+    const o = options && options.processorOptions;
+    if (o && o.cfg) this.configure(o.cfg);
+  }
+  rand() { this.rnd = (this.rnd * 1664525 + 1013904223) >>> 0; return this.rnd / 2147483648 - 1; }
+  bq(fc, q) {
+    const w = 2 * Math.PI * Math.min(fc, sampleRate * 0.45) / sampleRate, al = Math.sin(w) / (2 * q), a0 = 1 + al;
+    return { b0: al / a0, b2: -al / a0, a1: -2 * Math.cos(w) / a0, a2: (1 - al) / a0, z1: 0, z2: 0 };
+  }
+  configure(c) {
+    const sr = sampleRate;
+    this.fire = Float32Array.from(c.fire, a => a / 720);
+    this.amps = Float32Array.from(c.amps);
+    this.n = this.fire.length;
+    this.D = c.pipes.map(f => Math.max(8, Math.round(sr / f)));
+    this.bufs = this.D.map(d => new Float32Array(d));
+    this.idx = this.D.map(() => 0);
+    this.lpz = this.D.map(() => 0);
+    this.form = c.form.map(f => Object.assign(this.bq(f[0], f[1]), { g: f[2] }));
+    this.crackDecay = Math.exp(-1 / (sr * c.crackMs / 1000));
+    this.kT = 1 - Math.exp(-2 * Math.PI * c.thumpHz / sr);
+    this.e = 0; this.cenv = 0;
+    this.c = c;
+  }
+  process(inputs, outputs, params) {
+    const out = outputs[0], ch0 = out[0], c = this.c;
+    if (!c) return true;
+    const sr = sampleRate, N = ch0.length;
+    const a = 1 - Math.exp(-N / (sr * 0.03));
+    this.rpmS += (params.rpm[0] - this.rpmS) * a;
+    this.thrS += (params.thr[0] - this.thrS) * a;
+    const rpm = this.rpmS, thr = this.thrS;
+    const dphi = rpm / 120 / sr;
+    const rpmN = Math.min(1, rpm / c.red);
+    const load = 0.25 + 0.75 * thr;
+    const cutoff = (c.cut[0] + c.cut[1] * rpm + c.cut[2] * thr * thr) * c.tone;
+    const oK = 1 - Math.exp(-2 * Math.PI * Math.min(cutoff, sr * 0.45) / sr);
+    const nK = 1 - Math.exp(-2 * Math.PI * Math.min(c.nf[0] + c.nf[1] * rpm, sr * 0.45) / sr);
+    const roarAmp = c.roar * (0.1 + 0.9 * thr) * (0.3 + 0.7 * rpmN);
+    const nPipes = this.D.length, nF = this.form.length;
+    for (let i = 0; i < N; i++) {
+      const prev = this.phase; let cur = prev + dphi, wrapped = false;
+      if (cur >= 1) { cur -= 1; wrapped = true; }
+      for (let k = 0; k < this.n; k++) {
+        const f = this.fire[k];
+        if (wrapped ? (f >= prev || f < cur) : (f >= prev && f < cur)) {
+          const amp = this.amps[k] * (1 + c.jit * this.rand()) * load;
+          this.e += amp; if (amp > this.cenv) this.cenv = amp;
+        }
+      }
+      this.phase = cur;
+      const x0 = this.e; this.e *= c.pd;
+      this.xl += (x0 - this.xl) * 0.0033;
+      const x = x0 - this.xl;
+      let s = x * 0.4;
+      for (let j = 0; j < nPipes; j++) {
+        const b = this.bufs[j], ix = this.idx[j], y = b[ix];
+        this.lpz[j] += (y - this.lpz[j]) * c.damp;
+        b[ix] = x + c.fb * this.lpz[j];
+        this.idx[j] = ix + 1 >= b.length ? 0 : ix + 1;
+        s += y * (c.pw[j] === undefined ? 0.5 : c.pw[j]);
+      }
+      let body = 0;
+      for (let j = 0; j < nF; j++) {
+        const f = this.form[j], y = f.b0 * s + f.z1;
+        f.z1 = -f.a1 * y + f.z2; f.z2 = f.b2 * s - f.a2 * y;
+        body += f.g * y;
+      }
+      this.tl += (x - this.tl) * this.kT;
+      s += body + this.tl * c.thump;
+      this.sl += (s - this.sl) * 0.0033; s -= this.sl;
+      const nz = this.rand();
+      this.hl += (nz - this.hl) * 0.35;
+      this.cenv *= this.crackDecay;
+      s += (nz - this.hl) * this.cenv * c.crack;
+      this.nl += (nz - this.nl) * nK;
+      s += this.nl * roarAmp * 4;
+      const v = Math.tanh(c.drive * s);
+      this.ol += (v - this.ol) * oK;
+      const y2 = this.ol - this.dx + 0.995 * this.dy; this.dx = this.ol; this.dy = y2;
+      ch0[i] = y2 * c.out;
+    }
+    for (let ch = 1; ch < out.length; ch++) out[ch].set(ch0);
+    return true;
+  }
+}
+registerProcessor('engine-proc', EngineProc);
+`;
 
   // ---------- State ----------
   let P = ENGINES[0];
   const S = {
-    started: false, mode: "gps", useMph: false,
+    started: false, mode: "gps", useMph: false, realOn: true, realAvailable: false, vol: 45,
     speed: 0, throttle: 0, throttleRaw: 0, rpm: P.idle, gear: 1, lastShift: 0, shiftCut: 0,
-    gps: { v: 0, t: 0, a: 0, lastLat: null, lastLon: null, lastT: 0, ok: false, fixes: 0 },
-    revHeld: false, gasHeld: false, brakeHeld: false, park: true, demoSpeed: 0, prevThrottle: 0
+    gps: { v: 0, t: 0, a: 0, lastLat: null, lastLon: null, lastT: 0, ok: false, fixes: 0, acc: null, err: null },
+    revHeld: false, gasHeld: false, brakeHeld: false, park: true, demoSpeed: 0, prevThrottle: 0,
+    pedalDown: false, filter: "All"
   };
 
   // ---------- Audio ----------
   let ctx = null, A = null;
   const NSLOTS = 4;
+  const useReal = () => !!(A && A.real && S.realOn && P.real);
 
   function makeNoiseBuffer(c, seconds) {
     const len = Math.floor(c.sampleRate * seconds);
@@ -216,17 +565,24 @@
     for (let i = 0; i < n; i++) { const x = (i / (n - 1)) * 2 - 1; c[i] = Math.tanh(k * x) / nrm; }
     return c;
   }
+  function pulseWave(c, duty) {
+    const N = 80, re = new Float32Array(N + 1), im = new Float32Array(N + 1);
+    for (let n = 1; n <= N; n++) re[n] = 2 * Math.sin(n * Math.PI * duty) / (n * Math.PI);
+    return c.createPeriodicWave(re, im);
+  }
 
-  function buildAudio() {
+  async function buildAudio() {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) throw new Error("Web Audio is not supported in this browser.");
     ctx = new AC({ latencyHint: "interactive" });
+    try { ctx.resume(); } catch (_) {}
 
     const master = ctx.createGain(); master.gain.value = 0.2;
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -14; comp.ratio.value = 6; comp.attack.value = 0.005; comp.release.value = 0.15;
     master.connect(comp); comp.connect(ctx.destination);
 
+    // ----- Classic core -----
     const mix = ctx.createGain();
     const oscs = [], gains = [];
     for (let i = 0; i < NSLOTS; i++) {
@@ -243,47 +599,64 @@
     mix.connect(shaper); shaper.connect(lp); lp.connect(lope); lope.connect(level);
 
     const nbuf = makeNoiseBuffer(ctx, 2);
-    // roar
     const n1 = ctx.createBufferSource(); n1.buffer = nbuf; n1.loop = true;
     const nbp = ctx.createBiquadFilter(); nbp.type = "bandpass"; nbp.frequency.value = 500; nbp.Q.value = 0.8;
     const ng = ctx.createGain(); ng.gain.value = 0;
     n1.connect(nbp); nbp.connect(ng); ng.connect(level);
-    // crackle / blow-off
     const n2 = ctx.createBufferSource(); n2.buffer = nbuf; n2.loop = true;
     const chp = ctx.createBiquadFilter(); chp.type = "bandpass"; chp.frequency.value = 1400; chp.Q.value = 0.7;
     const cg = ctx.createGain(); cg.gain.value = 0;
     n2.connect(chp); chp.connect(cg); cg.connect(level);
-    // diesel clatter: high noise gated by a square wave at firing rate
     const n3 = ctx.createBufferSource(); n3.buffer = nbuf; n3.loop = true;
     const hp = ctx.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 1800;
     const clg = ctx.createGain(); clg.gain.value = 0;
     const co = ctx.createOscillator(); co.type = "square";
     const cd = ctx.createGain(); cd.gain.value = 0;
     n3.connect(hp); hp.connect(clg); clg.connect(level); co.connect(cd); cd.connect(clg.gain);
-    // turbo whistle
     const wo = ctx.createOscillator(); wo.type = "sine";
     const wg = ctx.createGain(); wg.gain.value = 0;
     wo.connect(wg); wg.connect(level);
-
     level.connect(master);
 
     const t0 = ctx.currentTime;
     oscs.forEach(o => o.start(t0));
     [lfo, co, wo, n1, n2, n3].forEach(s => s.start(t0));
 
-    A = { master, oscs, gains, shaper, lp, lfo, lfoDepth, level, nbp, ng, cg, chp, co, cd, wo, wg };
+    A = { waves: { pulse: pulseWave(ctx, 0.10), fat: pulseWave(ctx, 0.28) }, master, oscs, gains, shaper, lp, lfo, lfoDepth,
+          level, nbp, ng, cg, chp, co, cd, wo, wg, real: null, realGain: null };
+
+    // ----- Realistic core -----
+    try {
+      if (!ctx.audioWorklet) throw new Error("no audioWorklet");
+      const url = URL.createObjectURL(new Blob([WORKLET], { type: "application/javascript" }));
+      await ctx.audioWorklet.addModule(url);
+      URL.revokeObjectURL(url);
+      const node = new AudioWorkletNode(ctx, "engine-proc", { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [1],
+        processorOptions: { cfg: realCfg(P.real ? P : ENGINES[0]) } });
+      const rg = ctx.createGain(); rg.gain.value = 0;
+      node.connect(rg); rg.connect(master);
+      A.real = node; A.realGain = rg; S.realAvailable = true;
+    } catch (e) {
+      A.real = null; S.realAvailable = false; S.realOn = false;
+    }
     applyEngineAudio();
+    refreshSettingsUI();
   }
 
   function applyEngineAudio() {
     if (!A) return;
-    A.shaper.curve = shaperCurve(P.shaper);
+    const real = useReal();
+    A.shaper.curve = shaperCurve(P.shaper || 1);
     A.lp.Q.value = P.Q;
     for (let i = 0; i < NSLOTS; i++) {
       const s = P.osc[i];
-      if (s) { A.oscs[i].type = s[0]; A.gains[i].gain.value = s[2]; }
-      else { A.gains[i].gain.value = 0; }
+      if (s) {
+        if (s[0] === "pulse" || s[0] === "fat") A.oscs[i].setPeriodicWave(A.waves[s[0]]);
+        else A.oscs[i].type = s[0];
+        A.gains[i].gain.value = real ? 0 : s[2];
+      } else A.gains[i].gain.value = 0;
     }
+    if (A.real && P.real) A.real.port.postMessage({ cfg: realCfg(P) });
   }
 
   function crackle() {
@@ -313,38 +686,42 @@
     const f = (rpm / 60) * P.fpr;
     const rpmN = Math.min(1, rpm / P.red);
 
-    for (let i = 0; i < NSLOTS; i++) {
-      const s = P.osc[i];
-      if (s) A.oscs[i].frequency.setTargetAtTime(Math.max(0, f * s[1]), t, tc);
-    }
-    A.lfo.frequency.setTargetAtTime(f * P.lopeMult, t, tc);
-    A.lfoDepth.gain.setTargetAtTime(P.lope * (1 - rpmN) * (1 - 0.5 * thr), t, tc);
-
     let kick = 1;
     if (P.kick && rpm > P.kick[0]) kick = 1 + (P.kick[1] - 1) * Math.min(1, (rpm - P.kick[0]) / 300);
-
-    const cutoff = (P.cut[0] + rpm * P.cut[1] + thr * thr * P.cut[2]) * kick;
-    A.lp.frequency.setTargetAtTime(Math.min(cutoff, 18000), t, tc);
-
-    let lvl = (P.lvl[0] + P.lvl[1] * thr + P.lvl[2] * rpmN) * kick;
+    let lim = 1;
     if (rpm > P.red * 0.99 && (S.revHeld || (S.mode === "demo" && S.park && S.gasHeld))) {
-      lvl *= (Math.sin(now * 0.001 * 2 * Math.PI * 14) > 0 ? 1 : 0.25);
+      lim = (Math.sin(now * 0.001 * 2 * Math.PI * 14) > 0 ? 1 : 0.25);
     }
-    A.level.gain.setTargetAtTime(lvl, t, 0.02);
 
-    A.nbp.frequency.setTargetAtTime(Math.min(P.nf[0] + rpm * P.nf[1], 12000), t, tc);
-    A.ng.gain.setTargetAtTime(P.noise[0] + P.noise[1] * thr * rpmN, t, tc);
-
-    // diesel clatter
-    A.co.frequency.setTargetAtTime(Math.max(1, f), t, tc);
-    A.cd.gain.setTargetAtTime(P.clatter * (0.3 + 0.7 * thr), t, tc);
-    // turbo whistle
+    if (useReal()) {
+      A.real.parameters.get("rpm").setTargetAtTime(rpm, t, 0.02);
+      A.real.parameters.get("thr").setTargetAtTime(thr, t, 0.02);
+      A.realGain.gain.setTargetAtTime(kick * lim, t, 0.02);
+      A.level.gain.setTargetAtTime(1, t, 0.02);
+      A.ng.gain.setTargetAtTime(0, t, tc);
+      A.cd.gain.setTargetAtTime(0, t, tc);
+    } else {
+      A.realGain && A.realGain.gain.setTargetAtTime(0, t, 0.02);
+      for (let i = 0; i < NSLOTS; i++) {
+        const s = P.osc[i];
+        if (s) A.oscs[i].frequency.setTargetAtTime(Math.max(0, f * s[1]), t, tc);
+      }
+      A.lfo.frequency.setTargetAtTime(f * P.lopeMult, t, tc);
+      A.lfoDepth.gain.setTargetAtTime(P.lope * (1 - rpmN) * (1 - 0.5 * thr), t, tc);
+      const cutoff = (P.cut[0] + rpm * P.cut[1] + thr * thr * P.cut[2]) * kick;
+      A.lp.frequency.setTargetAtTime(Math.min(cutoff, 18000), t, tc);
+      const lvl = (P.lvl[0] + P.lvl[1] * thr + P.lvl[2] * rpmN) * kick * lim;
+      A.level.gain.setTargetAtTime(lvl, t, 0.02);
+      A.nbp.frequency.setTargetAtTime(Math.min(P.nf[0] + rpm * P.nf[1], 12000), t, tc);
+      A.ng.gain.setTargetAtTime(P.noise[0] + P.noise[1] * thr * rpmN, t, tc);
+      A.co.frequency.setTargetAtTime(Math.max(1, f), t, tc);
+      A.cd.gain.setTargetAtTime(P.clatter * (0.3 + 0.7 * thr), t, tc);
+    }
+    // shared extras: turbo / supercharger whistle
     if (P.turbo) {
       A.wo.frequency.setTargetAtTime(Math.min(P.turbo[1] + rpm * P.turbo[2], 12000), t, tc);
       A.wg.gain.setTargetAtTime(P.turbo[0] * thr * rpmN * rpmN, t, tc);
-    } else {
-      A.wg.gain.setTargetAtTime(0, t, tc);
-    }
+    } else A.wg.gain.setTargetAtTime(0, t, tc);
   }
 
   // ---------- GPS ----------
@@ -371,23 +748,21 @@
         g.a = 0.5 * g.a + 0.5 * Math.max(-12, Math.min(12, a));
       }
     }
-    g.v = v; g.t = tNow; g.lastT = tNow; g.ok = true; g.fixes++;
-    const acc = isFinite(c.accuracy) ? Math.round(c.accuracy) : "?";
-    $("status").textContent = "GPS locked (±" + acc + " m). Fixes: " + g.fixes + ". Speed is read on-device only.";
+    g.v = v; g.t = tNow; g.lastT = tNow; g.ok = true; g.fixes++; g.err = null;
+    g.acc = isFinite(c.accuracy) ? Math.round(c.accuracy) : null;
   }
   function onGpsErr(e) {
-    $("status").textContent = e.code === 1 ? "Location permission denied. Allow it in the browser to use GPS mode, or use Demo."
+    S.gps.err = e.code === 1 ? "Location permission denied. Allow it in the browser, or use Demo in Settings."
       : e.code === 2 ? "Location unavailable. Check GPS signal." : "Location timed out, retrying.";
   }
   let watchId = null;
   function startGps() {
-    if (!("geolocation" in navigator)) { $("status").textContent = "Geolocation not supported. Use Demo mode."; return; }
+    if (!("geolocation" in navigator)) { S.gps.err = "Geolocation not supported. Use Demo in Settings."; return; }
     if (watchId !== null) return;
     watchId = navigator.geolocation.watchPosition(onGps, onGpsErr, { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 });
   }
   function stopGps() { if (watchId !== null) { navigator.geolocation.clearWatch(watchId); watchId = null; } }
 
-  // ---------- Wake lock ----------
   let wake = null;
   async function keepAwake() { try { if ("wakeLock" in navigator) wake = await navigator.wakeLock.request("screen"); } catch (_) {} }
   document.addEventListener("visibilitychange", () => {
@@ -400,9 +775,7 @@
   // ---------- Simulation ----------
   function pickGear(speedKmh, thr) {
     const shiftRpm = P.red * (P.shiftLo + thr * (P.shiftHi - P.shiftLo));
-    for (let g = 1; g <= P.nGears; g++) {
-      if (speedKmh / P.gears[g] * P.red <= shiftRpm) return g;
-    }
+    for (let g = 1; g <= P.nGears; g++) if (speedKmh / P.gears[g] * P.red <= shiftRpm) return g;
     return P.nGears;
   }
 
@@ -448,14 +821,12 @@
     const tk = 1 - Math.exp(-dt * (thrRaw > S.throttle ? 12 : 5));
     S.throttle += (thrRaw - S.throttle) * tk;
 
-    // Lift-off effects
     if (S.prevThrottle - S.throttle > 0.02 && S.prevThrottle > 0.6 && S.rpm > P.red * 0.45 && S.throttle < 0.5) {
-      if (P.turbo && P.id !== "jet" && P.clatter === 0) blowoff();
+      if (P.turbo && P.id !== "jet" && P.id !== "hellcat" && P.clatter === 0) blowoff();
       else if (P.crackle) crackle();
     }
     S.prevThrottle = S.throttle;
 
-    // Gearbox
     if (S.shiftCut > 0) S.shiftCut = Math.max(0, S.shiftCut - dt);
     if (freeRev || S.speed < 2) {
       S.gear = 1;
@@ -469,11 +840,9 @@
       }
     }
 
-    // RPM
     let target;
-    if (freeRev) {
-      target = P.idle + S.throttle * (P.red - P.idle);
-    } else {
+    if (freeRev) target = P.idle + S.throttle * (P.red - P.idle);
+    else {
       const wheelRpm = S.speed / P.gears[S.gear] * P.red;
       target = Math.max(P.idle, wheelRpm) + (S.speed < 20 ? S.throttle * 900 * (P.red / 6500) * (1 - S.speed / 20) : 0);
     }
@@ -484,133 +853,260 @@
     S.rpm = Math.max(P.idle, Math.min(P.red, S.rpm));
   }
 
-  // ---------- UI ----------
+  // ---------- UI: gauge ----------
   const cv = $("gauge"), g2 = cv.getContext("2d");
   function drawGauge() {
-    const w = cv.width, h = cv.height, cx = w / 2, cy = h * 0.92, r = Math.min(w * 0.46, h * 0.86);
+    const w = cv.width, h = cv.height, cx = w / 2, cy = h * 0.93, r = Math.min(w * 0.455, h * 0.86);
     g2.clearRect(0, 0, w, h);
-    const a0 = Math.PI, a1 = Math.PI * 2;
-    const maxR = Math.ceil(P.red * 1.1 / P.tick) * P.tick;
-    g2.lineWidth = 26; g2.lineCap = "butt";
-    g2.strokeStyle = "#1c222a"; g2.beginPath(); g2.arc(cx, cy, r, a0, a1); g2.stroke();
-    g2.strokeStyle = "#5a1d12"; g2.beginPath(); g2.arc(cx, cy, r, a0 + (P.red / maxR) * Math.PI, a1); g2.stroke();
-    const frac = Math.min(1, S.rpm / maxR);
-    g2.strokeStyle = S.rpm > P.red * 0.92 ? "#ff2d2d" : "#ff5a1f";
-    g2.beginPath(); g2.arc(cx, cy, r, a0, a0 + frac * Math.PI); g2.stroke();
-    g2.fillStyle = "#8b95a1"; g2.font = "22px system-ui"; g2.textAlign = "center"; g2.textBaseline = "middle";
+    const a0 = Math.PI, maxR = Math.ceil(P.red * 1.1 / P.tick) * P.tick;
+    const ang = v => a0 + Math.min(1, v / maxR) * Math.PI;
+    g2.lineCap = "round";
+    // track
+    g2.lineWidth = 16; g2.strokeStyle = "rgba(255,255,255,.07)";
+    g2.beginPath(); g2.arc(cx, cy, r, a0, 2 * Math.PI); g2.stroke();
+    // redline
+    g2.strokeStyle = "rgba(255,77,77,.38)";
+    g2.beginPath(); g2.arc(cx, cy, r, ang(P.red * 0.92), 2 * Math.PI); g2.stroke();
+    // ticks
     const n = Math.round(maxR / P.tick);
+    g2.fillStyle = "#7e8995"; g2.font = "600 26px system-ui,sans-serif"; g2.textAlign = "center"; g2.textBaseline = "middle";
     for (let i = 0; i <= n; i++) {
-      const a = a0 + (i * P.tick / maxR) * Math.PI;
+      const a = ang(i * P.tick), c = Math.cos(a), s = Math.sin(a);
+      g2.strokeStyle = "rgba(255,255,255,.28)"; g2.lineWidth = 3; g2.lineCap = "butt";
+      g2.beginPath(); g2.moveTo(cx + c * (r - 24), cy + s * (r - 24)); g2.lineTo(cx + c * (r - 36), cy + s * (r - 36)); g2.stroke();
       const v = i * P.tick / 1000;
-      g2.fillText(P.tick < 1000 ? v.toFixed(1) : String(v), cx + Math.cos(a) * (r - 40), cy + Math.sin(a) * (r - 40));
+      g2.fillText(P.tick < 1000 ? v.toFixed(1) : String(v), cx + c * (r - 66), cy + s * (r - 66));
     }
-  }
-  function render() {
-    const sp = S.useMph ? S.speed / 1.609344 : S.speed;
-    $("speed").textContent = String(Math.round(sp));
-    $("unit").firstChild.textContent = (S.useMph ? "mph" : "km/h") + " · ";
-    $("rpmText").textContent = String(Math.round(S.rpm / 10) * 10);
-    $("gear").textContent = (S.speed < 2) ? "N" : String(S.gear);
-    $("barFill").style.width = Math.round(S.throttle * 100) + "%";
-    drawGauge();
+    g2.lineCap = "round";
+    // active arc with glow
+    const end = ang(S.rpm), hot = S.rpm > P.red * 0.92;
+    const grad = g2.createLinearGradient(cx - r, cy, cx + r, cy);
+    grad.addColorStop(0, "#6f87a3"); grad.addColorStop(1, hot ? "#ff5a5a" : "#ffffff");
+    g2.shadowColor = hot ? "rgba(255,90,90,.8)" : "rgba(207,228,255,.65)"; g2.shadowBlur = 22;
+    g2.strokeStyle = grad; g2.lineWidth = 16;
+    g2.beginPath(); g2.arc(cx, cy, r, a0, Math.max(a0 + 0.001, end)); g2.stroke();
+    g2.shadowBlur = 0;
+    // knob
+    g2.fillStyle = "#fff"; g2.beginPath(); g2.arc(cx + Math.cos(end) * r, cy + Math.sin(end) * r, 9, 0, 2 * Math.PI); g2.fill();
   }
 
-  // ---------- Engine picker ----------
+  // ---------- UI: engine glyphs ----------
+  function glyph(e) {
+    const r = (x, y, rot, w, h) => `<rect x="${(x - w / 2).toFixed(1)}" y="${(y - h / 2).toFixed(1)}" width="${w}" height="${h}" rx="1.6" transform="rotate(${rot} ${x.toFixed(1)} ${y.toFixed(1)})"/>`;
+    let g = "";
+    const n = e.cyl;
+    if (e.lay === "i") {
+      const gap = Math.min(7.5, 38 / Math.max(1, n)), x0 = 22 - (n - 1) * gap / 2;
+      for (let i = 0; i < n; i++) g += r(x0 + i * gap, 22, 0, Math.min(5.5, gap - 1.4), 17);
+      g += `<rect x="6" y="32" width="32" height="3.5" rx="1.7"/>`;
+    } else if (e.lay === "v") {
+      const k = Math.ceil(n / 2), gap = Math.min(7, 26 / Math.max(1, k));
+      for (let i = 0; i < k; i++) {
+        const t = (i - (k - 1) / 2) * gap;
+        g += r(22 - 8 + t * 0.35, 20 + t * 0.6 * 0, -22, Math.min(5, gap - 1), 15);
+        g += r(22 + 8 - t * 0.35, 20, 22, Math.min(5, gap - 1), 15);
+      }
+      g += `<rect x="12" y="32" width="20" height="3.5" rx="1.7"/>`;
+    } else if (e.lay === "flat") {
+      const k = Math.ceil(n / 2), gap = Math.min(8, 34 / Math.max(1, k)), x0 = 22 - (k - 1) * gap / 2;
+      for (let i = 0; i < k; i++) { g += r(x0 + i * gap, 14, 0, Math.min(5.5, gap - 1.4), 12); g += r(x0 + i * gap, 30, 0, Math.min(5.5, gap - 1.4), 12); }
+      g += `<rect x="6" y="20.5" width="32" height="3" rx="1.5"/>`;
+    } else if (e.lay === "rot") {
+      g = `<path d="M22 6c10 0 17 7 17 16s-7 16-17 16S5 31 5 22 12 6 22 6zm0 6.5L12.5 29h19z" fill-rule="evenodd"/>`;
+    } else if (e.lay === "ev") {
+      g = `<path d="M25 4L10 25h9l-3 15 15-22h-9z"/>`;
+    } else if (e.lay === "jet") {
+      g = `<path d="M22 22l1-16a16 16 0 0 1 9 5zM22 22l12-11a16 16 0 0 1 5 9zM22 22l16 1a16 16 0 0 1-5 9zM22 22l11 12a16 16 0 0 1-9 5zM22 22l-1 16a16 16 0 0 1-9-5zM22 22L10 33a16 16 0 0 1-5-9zM22 22L6 21a16 16 0 0 1 5-9zM22 22L11 10a16 16 0 0 1 9-5z" opacity=".9"/><circle cx="22" cy="22" r="3.5" fill="#06080a"/>`;
+    }
+    return `<svg viewBox="0 0 44 44" aria-hidden="true">${g}</svg>`;
+  }
+
+  // ---------- UI: picker ----------
+  const CHECK = `<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`;
   function buildPicker() {
-    const root = $("enginesPanel");
-    const groups = [];
-    ENGINES.forEach((e, i) => {
-      let gr = groups.find(x => x.name === e.group);
-      if (!gr) { gr = { name: e.group, items: [] }; groups.push(gr); }
-      gr.items.push(i);
+    const groups = ["All"]; ENGINES.forEach(e => { if (!groups.includes(e.group)) groups.push(e.group); });
+    const chips = $("chips"); chips.innerHTML = "";
+    groups.forEach(gn => {
+      const b = document.createElement("button"); b.className = "chip" + (gn === S.filter ? " on" : ""); b.textContent = gn === "Muscle & Trucks" ? "Trucks" : gn;
+      b.addEventListener("click", () => { S.filter = gn; buildPicker(); });
+      chips.appendChild(b);
     });
-    groups.forEach(gr => {
-      const h = document.createElement("h2"); h.textContent = gr.name; root.appendChild(h);
-      const grid = document.createElement("div"); grid.className = "grid"; root.appendChild(grid);
-      gr.items.forEach(i => {
-        const e = ENGINES[i];
-        const b = document.createElement("button");
-        b.className = "eng"; b.dataset.idx = String(i); b.type = "button";
-        const t = document.createElement("span"); t.textContent = e.name;
-        const s = document.createElement("small"); s.textContent = e.sub;
-        b.appendChild(t); b.appendChild(s);
-        b.addEventListener("click", () => selectEngine(i));
-        grid.appendChild(b);
-      });
+    const list = $("list"); list.innerHTML = "";
+    ENGINES.forEach((e, i) => {
+      if (S.filter !== "All" && e.group !== S.filter) return;
+      const b = document.createElement("button");
+      b.className = "row" + (e === P ? " on" : ""); b.dataset.idx = String(i); b.type = "button";
+      b.innerHTML = `<div class="gl">${glyph(e)}</div><div class="tx"><div class="nm"></div><div class="sb"></div></div><div class="ck">${CHECK}</div>`;
+      b.querySelector(".nm").textContent = e.name; b.querySelector(".sb").textContent = e.sub;
+      b.addEventListener("click", () => { selectEngine(i); ensureStarted(); });
+      list.appendChild(b);
     });
   }
   function selectEngine(i) {
     P = ENGINES[i];
     S.rpm = P.idle; S.gear = 1; S.shiftCut = 0; S.prevThrottle = 0;
     applyEngineAudio();
-    $("engName").textContent = P.name;
-    document.querySelectorAll(".eng").forEach(b => b.classList.toggle("on", b.dataset.idx === String(i)));
+    document.querySelectorAll(".row").forEach(b => b.classList.toggle("on", b.dataset.idx === String(i)));
+    const onRow = document.querySelector(".row.on");
+    if (onRow && window.innerWidth > 980) { const L = $("list"); L.scrollTop = Math.max(0, onRow.offsetTop - L.offsetTop - L.clientHeight / 2 + onRow.clientHeight / 2); }
+    $("vEng").textContent = P.name;
     try { localStorage.setItem("engineId", P.id); } catch (_) {}
   }
 
-  // ---------- Main loop ----------
+  // ---------- UI: pages & settings ----------
+  function showPage(name) {
+    document.querySelectorAll(".page").forEach(p => p.classList.toggle("on", p.id === "page" + name));
+    document.querySelectorAll(".nav").forEach(n => n.classList.toggle("on", n.dataset.page === name));
+    $("shell").classList.toggle("noPicker", name !== "Engine");
+  }
+  function setSeg(id, v) { document.querySelectorAll("#" + id + " button").forEach(b => b.classList.toggle("on", b.dataset.v === v)); }
+  function refreshSettingsUI() {
+    setSeg("segMode", S.mode); setSeg("segUnit", S.useMph ? "mph" : "kmh");
+    setSeg("segCore", S.realOn && S.realAvailable !== false ? "real" : "classic");
+    const rb = document.querySelector('#segCore button[data-v="real"]');
+    rb.disabled = A !== null && !S.realAvailable;
+    $("vCore").textContent = (S.realOn && S.realAvailable && P.real) ? "Realistic" : "Classic";
+    $("vMode").textContent = S.mode === "gps" ? "GPS" : "Demo";
+    $("demoCtl").classList.toggle("on", S.mode === "demo");
+  }
+  function save(k, v) { try { localStorage.setItem(k, String(v)); } catch (_) {} }
+
+  document.querySelectorAll(".nav").forEach(b => b.addEventListener("click", () => showPage(b.dataset.page)));
+  $("advBtn").addEventListener("click", () => showPage("Settings"));
+  $("segMode").addEventListener("click", e => { const v = e.target.dataset.v; if (v) setMode(v); });
+  $("segUnit").addEventListener("click", e => { const v = e.target.dataset.v; if (!v) return; S.useMph = v === "mph"; save("units", v); refreshSettingsUI(); });
+  $("segCore").addEventListener("click", e => {
+    const v = e.target.dataset.v; if (!v || e.target.disabled) return;
+    S.realOn = v === "real"; save("core", v); applyEngineAudio(); refreshSettingsUI();
+  });
+  $("vol").addEventListener("input", e => {
+    S.vol = Number(e.target.value); save("vol", S.vol);
+    if (!A) return;
+    const v = S.vol / 100; A.master.gain.setTargetAtTime(v * v, ctx.currentTime, 0.02);
+  });
+
+  function setMode(m) {
+    S.mode = m; save("mode", m);
+    S.demoSpeed = 0; S.speed = 0; S.revHeld = false; S.gasHeld = false; S.brakeHeld = false;
+    if (S.started) { if (m === "gps") startGps(); else stopGps(); }
+    refreshSettingsUI();
+  }
+
+  // ---------- Start / pedal ----------
+  let starting = null;
+  function ensureStarted() {
+    if (S.started) return Promise.resolve();
+    if (starting) return starting;
+    starting = (async () => {
+      try {
+        if (!ctx) await buildAudio();
+        if (ctx.state === "suspended") await ctx.resume();
+        S.started = true;
+        keepAwake();
+        if (S.mode === "gps") startGps();
+        const v = S.vol / 100; A.master.gain.setTargetAtTime(v * v, ctx.currentTime, 0.02);
+        refreshSettingsUI();
+      } catch (e) { S.gps.err = "Audio error: " + e.message; }
+      starting = null;
+    })();
+    return starting;
+  }
+
+  const pedal = $("pedal");
+  function pedalDown(e) {
+    if (e) e.preventDefault();
+    S.pedalDown = true; pedal.classList.add("down");
+    ensureStarted();
+    S.revHeld = true; S.gasHeld = true;
+  }
+  function pedalUp(e) {
+    if (e) e.preventDefault();
+    S.pedalDown = false; pedal.classList.remove("down");
+    S.revHeld = false; S.gasHeld = false;
+  }
+  pedal.addEventListener("pointerdown", pedalDown);
+  ["pointerup", "pointercancel", "pointerleave"].forEach(ev => pedal.addEventListener(ev, pedalUp));
+  pedal.addEventListener("contextmenu", e => e.preventDefault());
+
+  const brakeBtn = $("brakeBtn");
+  brakeBtn.addEventListener("pointerdown", e => { e.preventDefault(); S.brakeHeld = true; brakeBtn.classList.add("on"); });
+  ["pointerup", "pointercancel", "pointerleave"].forEach(ev => brakeBtn.addEventListener(ev, () => { S.brakeHeld = false; brakeBtn.classList.remove("on"); }));
+  $("parkBtn").addEventListener("click", () => {
+    S.park = !S.park; $("parkBtn").classList.toggle("on", S.park); $("parkBtn").textContent = S.park ? "Park" : "Drive";
+  });
+
+  // keyboard (desktop testing)
+  window.addEventListener("keydown", e => { if (e.code === "Space" && !e.repeat) { e.preventDefault(); pedalDown(); } if (e.code === "KeyB") S.brakeHeld = true; });
+  window.addEventListener("keyup", e => { if (e.code === "Space") { e.preventDefault(); pedalUp(); } if (e.code === "KeyB") S.brakeHeld = false; });
+
+  // ---------- Render ----------
+  const eqBars = Array.from(document.querySelectorAll("#eq i"));
+  let lastSlow = 0;
+  function render(now) {
+    const sp = S.useMph ? S.speed / 1.609344 : S.speed;
+    const spTxt = String(Math.round(sp)), un = S.useMph ? "mph" : "km/h";
+    $("speed").textContent = spTxt; $("unitTxt").textContent = un;
+    $("rpmText").textContent = String(Math.round(S.rpm / 10) * 10);
+    const gTxt = (S.speed < 2) ? "N" : String(S.gear);
+    $("gearPill").textContent = gTxt;
+    document.documentElement.style.setProperty("--thr", S.throttle.toFixed(3));
+    $("pedalWrap").style.setProperty("--thr", S.throttle.toFixed(3));
+    $("pedal").style.setProperty("--thr", S.throttle.toFixed(3));
+    drawGauge();
+    const rN = Math.min(1, S.rpm / P.red);
+    eqBars.forEach((b, i) => {
+      const h = S.started ? 0.14 + 0.86 * (0.25 + 0.75 * S.throttle) * (0.35 + 0.65 * rN) * Math.abs(Math.sin(now * 0.004 * (i + 1.3) + i * 1.7)) : 0.14;
+      b.style.height = Math.round(h * 100) + "%";
+    });
+    if (now - lastSlow > 120) {
+      lastSlow = now;
+      $("vSpeed").textContent = spTxt; $("vUnit").textContent = un; $("vRpm").textContent = String(Math.round(S.rpm / 10) * 10);
+      $("vGear").textContent = gTxt; $("vThr").textContent = String(Math.round(S.throttle * 100));
+      $("vThrBar").style.width = Math.round(S.throttle * 100) + "%";
+      const g = S.gps;
+      let gpsTxt = "Not started", dot = "", tt = "Ready", st = "Tap the pedal to start", sub = "Press the pedal to start";
+      if (S.started) {
+        if (S.mode === "demo") { gpsTxt = "Demo mode"; dot = "ok"; tt = "Demo mode"; st = "Simulated driving, " + (useReal() ? "Realistic" : "Classic") + " sound"; sub = S.park ? "Hold the pedal to rev" : "Hold the pedal to accelerate"; }
+        else if (g.err) { gpsTxt = g.err; dot = "warn"; tt = "GPS problem"; st = g.err; sub = "Hold the pedal to rev when stopped"; }
+        else if (g.ok) { gpsTxt = "Locked" + (g.acc !== null ? " (±" + g.acc + " m)" : "") + ", " + g.fixes + " fixes"; dot = "ok"; tt = "Connected"; st = "GPS locked, " + (useReal() ? "Realistic" : "Classic") + " sound"; sub = S.speed < 4 ? "Press the pedal to rev, or just drive" : "Enjoy the " + P.name; }
+        else { gpsTxt = "Searching…"; dot = "warn"; tt = "Searching for GPS"; st = "Waiting for a location fix"; sub = "Hold the pedal to rev while GPS connects"; }
+      }
+      $("vGps").textContent = gpsTxt; $("dot").className = dot; $("stTitle").textContent = tt; $("stSub").textContent = st; $("sub").textContent = sub;
+      const d = new Date(); $("clock").textContent = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    }
+  }
+
   let last = 0;
   function frame(now) {
     const dt = Math.min(0.1, Math.max(0.001, (now - (last || now)) / 1000));
     last = now;
     step(dt, now);
     updateAudio(now);
-    render();
+    render(now);
     requestAnimationFrame(frame);
   }
 
-  // ---------- Controls ----------
-  function hold(el, on, off) {
-    const down = e => { e.preventDefault(); el.classList.add("on"); on(); };
-    const up = e => { e.preventDefault(); el.classList.remove("on"); off(); };
-    el.addEventListener("pointerdown", down);
-    ["pointerup", "pointercancel", "pointerleave"].forEach(ev => el.addEventListener(ev, up));
-    el.addEventListener("contextmenu", e => e.preventDefault());
-  }
-  function setMode(m) {
-    S.mode = m;
-    $("modeGps").classList.toggle("on", m === "gps");
-    $("modeDemo").classList.toggle("on", m === "demo");
-    $("demoPanel").hidden = m !== "demo";
-    $("gpsPanel").hidden = m !== "gps";
-    S.demoSpeed = 0; S.speed = 0; S.revHeld = false; S.gasHeld = false; S.brakeHeld = false;
-    if (S.started) { if (m === "gps") startGps(); else stopGps(); }
-  }
-
-  $("startBtn").addEventListener("click", async () => {
+  // ---------- Init ----------
+  function init() {
+    let id = null;
     try {
-      if (!ctx) buildAudio();
-      if (ctx.state === "suspended") await ctx.resume();
-      S.started = true;
-      $("startBtn").textContent = "Engine running";
-      keepAwake();
-      if (S.mode === "gps") startGps();
-      $("vol").dispatchEvent(new Event("input"));
-    } catch (e) { $("status").textContent = "Audio error: " + e.message; }
-  });
-  $("modeGps").addEventListener("click", () => setMode("gps"));
-  $("modeDemo").addEventListener("click", () => setMode("demo"));
-  $("unitBtn").addEventListener("click", () => { S.useMph = !S.useMph; $("unitBtn").textContent = S.useMph ? "km/h" : "mph"; });
-  $("parkBtn").addEventListener("click", () => {
-    S.park = !S.park;
-    $("parkBtn").classList.toggle("on", S.park);
-    $("parkBtn").textContent = S.park ? "Park (rev in place)" : "Drive";
-  });
-  $("vol").addEventListener("input", e => {
-    if (!A) return;
-    const v = Number(e.target.value) / 100;
-    A.master.gain.setTargetAtTime(v * v, ctx.currentTime, 0.02);
-  });
-  hold($("gasBtn"), () => { S.gasHeld = true; }, () => { S.gasHeld = false; });
-  hold($("brakeBtn"), () => { S.brakeHeld = true; }, () => { S.brakeHeld = false; });
-  hold($("revBtn"), () => { S.revHeld = true; }, () => { S.revHeld = false; });
-
-  buildPicker();
-  let startIdx = 0;
-  try { const id = localStorage.getItem("engineId"); const i = ENGINES.findIndex(e => e.id === id); if (i >= 0) startIdx = i; } catch (_) {}
-  selectEngine(startIdx);
-  window.__engines = ENGINES; window.__select = selectEngine; window.__S = S; // test hooks
-  requestAnimationFrame(frame);
+      id = localStorage.getItem("engineId");
+      const m = localStorage.getItem("mode"); if (m === "gps" || m === "demo") S.mode = m;
+      if (localStorage.getItem("units") === "mph") S.useMph = true;
+      if (localStorage.getItem("core") === "classic") S.realOn = false;
+      const v = localStorage.getItem("vol"); if (v !== null && isFinite(Number(v))) { S.vol = Math.max(0, Math.min(100, Number(v))); $("vol").value = String(S.vol); }
+    } catch (_) {}
+    const i = Math.max(0, ENGINES.findIndex(e => e.id === id));
+    P = ENGINES[i]; S.rpm = P.idle;
+    buildPicker();
+    selectEngine(i);
+    S.realAvailable = typeof AudioWorkletNode !== "undefined";
+    refreshSettingsUI();
+    window.__engines = ENGINES; window.__select = selectEngine; window.__S = S; window.__WORKLET = WORKLET;
+    window.__realCfg = realCfg; window.__setMode = setMode; window.__start = ensureStarted; window.__setCore = v => { S.realOn = v === "real"; applyEngineAudio(); refreshSettingsUI(); };
+    requestAnimationFrame(frame);
+  }
+  init();
 })();
 </script>
 </body>
